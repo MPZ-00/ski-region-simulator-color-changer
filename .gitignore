@@ -1,0 +1,8 @@
+# mods belong to their authors, bring your own copy
+/mods/*
+!/mods/.gitkeep
+*.zip
+/copy-to-game/
+/previews/
+
+__pycache__/

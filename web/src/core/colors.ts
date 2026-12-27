@@ -1,0 +1,62 @@
+import { COLORS, type RGB } from "./config";
+import { ModError } from "./errors";
+
+const LIGHT: RGB = [235, 235, 235];
+const DARK: RGB = [14, 14, 15];
+
+export interface PaintColor {
+  /** shown in the shop */
+  label: string;
+  /** used in file names */
+  slug: string;
+  color: RGB;
+  lettering: RGB;
+}
+
+export interface ColorInput {
+  name: string;
+  /** #RRGGBB, may be left out for built-in names */
+  paint?: string;
+  /** #RRGGBB, picked by contrast when left out */
+  lettering?: string;
+}
+
+function hex(code: string): RGB {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(code);
+  if (!m) throw new ModError("bad-color", code);
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+/** Light or dark, whichever has the higher WCAG contrast. */
+export function letteringFor(color: RGB): RGB {
+  const [r, g, b] = color.map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+  return (lum + 0.05) / 0.055 > 0.9 / (lum + 0.05) ? DARK : LIGHT;
+}
+
+/** File names stay plain ASCII, whatever the color is called in the shop. */
+function toSlug(label: string): string {
+  const plain: Record<string, string> = { ß: "ss", ł: "l", ø: "o", æ: "ae", œ: "oe", đ: "d" };
+  return label
+    .toLowerCase()
+    .replace(/[ßłøæœđ]/g, (c) => plain[c])
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+export function parseColors(inputs: ColorInput[]): PaintColor[] {
+  if (!inputs.length) throw new ModError("no-colors");
+  const seen = new Set<string>();
+  return inputs.map(({ name, paint, lettering }) => {
+    const label = name.trim().normalize("NFC").replace(/\p{L}+/gu, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+    const slug = toSlug(label);
+    if (!/^\p{L}[\p{L}\p{N} ]*$/u.test(label) || !slug) throw new ModError("bad-name", name);
+    if (seen.has(slug)) throw new ModError("duplicate-color", label);
+    seen.add(slug);
+    const color = hex(paint ?? (Object.hasOwn(COLORS, slug) ? COLORS[slug] : name));
+    return { label, slug, color, lettering: lettering ? hex(lettering) : letteringFor(color) };
+  });
+}

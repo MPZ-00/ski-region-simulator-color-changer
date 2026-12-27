@@ -1,0 +1,46 @@
+{
+  "colors": {
+    "white": "E8E9EB",
+    "black": "1A1A1C",
+    "red": "C8102E",
+    "orange": "FF6A00",
+    "yellow": "F0B400",
+    "green": "1E7A3C"
+  },
+  "mods": [
+    {
+      "name": "Pistenbully600PolarLEVELRED_Zermatt",
+      "vehicle": "vehicles/pistenbully600/pistenbully600",
+      "icon": "storepics/store_pistenbully600.dds",
+      "camera": { "az": 60, "el": 15, "zoom": 1.75, "cx": [0, 2.1, 0.2] },
+      "hitch": [0, 1.066, -2.454],
+      "paint": {
+        "textures/pistenbully600_diffuse.png": [0, 110, 195],
+        "vehicles/pistenbully600/carter.png": [0, 94, 160]
+      },
+      "logos": [
+        "vehicles/pistenbully600/sinistro.png",
+        "vehicles/pistenbully600/destro.png",
+        "vehicles/pistenbully600/Pistenbully.png",
+        "vehicles/pistenbully600/polar.png",
+        "vehicles/pistenbully600/logo.png"
+      ],
+      "printed": {}
+    },
+    {
+      "name": "groomer600LEVELRED_Zermatt",
+      "vehicle": "vehicles/pistenbully400/groomer400",
+      "icon": "storepics/store_groomer.dds",
+      "camera": { "az": 150, "el": 25, "zoom": 1.25 },
+      "hitch": [0, 1.0135, 1.2283],
+      "paint": { "textures/pistenbully400_diffuse.png": [0, 94, 160] },
+      "logos": [],
+      "printed": {
+        "textures/pistenbully400_diffuse.png": [
+          [300, 650, 475, 692],
+          [1055, 650, 1230, 692]
+        ]
+      }
+    }
+  ]
+}

@@ -9,10 +9,11 @@ copy-to-game/ into the game's mods folder. Every color becomes its own shop
 item next to the original blue.
 """
 import argparse
+import json
 import re
 import shutil
-import sys
 import tempfile
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -22,10 +23,10 @@ from PIL import Image, ImageFilter
 import render
 
 ROOT = Path(__file__).resolve().parent
-COLORS = {
-    "white": "E8E9EB", "black": "1A1A1C", "red": "C8102E", "orange": "FF6A00",
-    "yellow": "F0B400", "green": "1E7A3C",
-}
+# mods.json: "paint" maps a texture to the blue it is painted with, "printed" lists
+# boxes (x0, y0, x1, y1) with lettering painted straight into the texture
+CONFIG = json.loads((ROOT / "mods.json").read_text(encoding="utf-8"))
+COLORS, MODS = CONFIG["colors"], CONFIG["mods"]
 EXAMPLES = """examples:
   uv run recolor.py white red
   uv run recolor.py yellow=#F0B400/#D8DCE0 "dark green=#0B3D2E"
@@ -33,34 +34,6 @@ EXAMPLES = """examples:
 Without uv: pip install pillow numpy numba, then use python instead of uv run.
 List every color you want each time, the zips are rebuilt from scratch."""
 LIGHT, DARK = (235, 235, 235), (14, 14, 15)
-
-MODS = [
-    {
-        "name": "Pistenbully600PolarLEVELRED_Zermatt",
-        "vehicle": "vehicles/pistenbully600/pistenbully600",
-        "icon": "storepics/store_pistenbully600.dds",
-        "camera": dict(az=60, zoom=1.75, cx=[0, 2.1, 0.2]),
-        # file -> the blue it is painted with
-        "paint": {
-            "textures/pistenbully600_diffuse.png": (0, 110, 195),
-            "vehicles/pistenbully600/carter.png": (0, 94, 160),
-        },
-        "logos": [f"vehicles/pistenbully600/{n}.png"
-                  for n in ("sinistro", "destro", "Pistenbully", "polar", "logo")],
-        "printed": {},
-    },
-    {
-        "name": "groomer600LEVELRED_Zermatt",
-        "vehicle": "vehicles/pistenbully400/groomer400",
-        "icon": "storepics/store_groomer.dds",
-        "camera": dict(az=150, el=25, zoom=1.25),
-        "paint": {"textures/pistenbully400_diffuse.png": (0, 94, 160)},
-        "logos": [],
-        # lettering painted straight into the texture: x0, y0, x1, y1
-        "printed": {"textures/pistenbully400_diffuse.png":
-                    [(300, 650, 475, 692), (1055, 650, 1230, 692)]},
-    },
-]
 
 
 def lettering_for(color):
@@ -202,17 +175,26 @@ def build(mod, root, colors, out, previews):
                 z.write(p, p.relative_to(root).as_posix())
 
 
+def to_slug(label):
+    """File names stay plain ASCII, whatever the color is called in the shop."""
+    text = label.lower().translate(str.maketrans(
+        {"ß": "ss", "ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "đ": "d"}))
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", text))
+
+
 def parse(args):
     colors, seen = [], set()
     for arg in args:
         if arg.lower() in COLORS:
             arg = f"{arg}={COLORS[arg.lower()]}"
-        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9 ]*)=#?([0-9A-Fa-f]{6})(?:/#?([0-9A-Fa-f]{6}))?", arg)
+        m = re.fullmatch(r"([^\W\d_](?:[^\W_]| )*)=#?([0-9A-Fa-f]{6})(?:/#?([0-9A-Fa-f]{6}))?", arg)
         if not m:
             raise SystemExit(f"unknown color '{arg}'. Use one of {', '.join(COLORS)}, "
                              "or name=#RRGGBB, or name=#RRGGBB/#RRGGBB for paint/lettering")
-        label = m[1].strip().title()
-        slug = label.lower().replace(" ", "")
+        label = unicodedata.normalize("NFC", m[1].strip()).title()
+        slug = to_slug(label)
+        if not slug:
+            raise SystemExit(f"color name '{label}' needs at least one Latin letter")
         if slug in seen:
             raise SystemExit(f"color '{label}' given twice")
         seen.add(slug)

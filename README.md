@@ -1,10 +1,25 @@
 # Ski Region Simulator color changer
 Repaints the PistenBully 600 Polar and its tiller in Ski Region Simulator. Pick any colors you like and each one shows up in the shop as its own item, next to the original blue.
 
-![White, red and yellow versions of the groomer and tiller](docs/preview.png)
+![White, red and yellow versions of the snowcat and tiller](docs/preview.png)
 
-## Quick start
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python and the packages for you. You also need the two original mods, by the Austrian Modding Team, robyb19 and Snowman73. They are not included here.
+There are two ways to use it: a page in your browser, or a Python script. You need the original mods for both, by the Austrian Modding Team, robyb19 and Snowman73. They are not included here. One mod alone is fine too.
+
+## In the browser
+Open `color-changer.html`, drop your mod zips on the snow, pick your colors and save the finished zips. The page works offline and never sends your files anywhere.
+
+To build it yourself, install [Node.js](https://nodejs.org) 22 or newer, then:
+
+```
+cd web
+npm ci
+npm run build
+```
+
+The finished page is `web/dist/color-changer.html`.
+
+## With the script
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python and the packages for you.
 
 1. Put the original mod zips into `mods/`. No need to unpack them.
 2. Run `uv run recolor.py white red`
@@ -38,12 +53,12 @@ No. The new zip has the same name on purpose and still contains the blue one. Re
 Yes, but list all colors again. The zips are rebuilt from scratch, so a color you leave out is gone from the shop. Sell those machines first.
 
 ## How it works
-The original paint is blue. For every texture pixel the script works out how much of it is blue paint and swaps that part for your color. Snow, dirt and shading stay. The logos are separate images and get refilled.
+The original paint is blue. For every texture pixel it works out how much of it is blue paint and swaps that part for your color. Snow, dirt and shading stay. The logos are separate images and get refilled.
 
 Each color gets its own textures, model file and shop entry inside the same mod, so the mod's scripts load only once.
 
 ## Other mods
-Only these two mods are set up. Another one needs an entry in `MODS` at the top of `recolor.py`: its textures, the blue they are painted with, and its logo files. This only works for mods with blue paint.
+Only these two mods are set up. Another one needs an entry in `mods.json`: its textures, the blue they are painted with, and its logo files. This only works for mods with blue paint.
 
 ## License
 The code is AGPL-3.0, see [LICENSE](LICENSE). The mods belong to their authors. Ask them before you share recolored versions.

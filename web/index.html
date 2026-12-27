@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Snowcat colors for Ski Region Simulator</title>
+    <meta name="description" content="Paint the PistenBully 600 for Ski Region Simulator in any color. Runs in your browser, your files stay on your computer." />
+    <link rel="icon" href="data:," />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body data-state="empty">
+    <canvas aria-hidden="true"></canvas>
+    <main><div class="lanes"></div></main>
+    <header>
+      <h1 data-text="title"></h1>
+      <p><span data-text="intro1"></span> <span data-text="intro2"></span></p>
+    </header>
+    <div class="daytime" role="group">
+      <button type="button" data-time="day" data-text="day" aria-pressed="true"></button>
+      <button type="button" data-time="dusk" data-text="dusk" aria-pressed="false"></button>
+    </div>
+    <label class="drop">
+      <strong data-text="drop"></strong>
+      <span class="solid" data-text="choose"></span>
+      <span><span data-text="works"></span> <span data-text="local"></span></span>
+      <span class="links">
+        <a class="offline" href="color-changer.html" download data-text="offline"></a>
+        <a href="https://github.com/MPZ-00/ski-region-simulator-color-changer" target="_blank" rel="noreferrer" data-text="source"></a>
+        <a class="offline" href="legal.html" data-text="legal"></a>
+      </span>
+      <input type="file" accept=".zip" multiple />
+    </label>
+    <p class="loading" data-text="loading"></p>
+    <footer>
+      <p class="hint" data-text="turn"></p>
+      <p class="count"></p>
+      <button type="button" class="line add" data-text="add"></button>
+      <button type="button" class="solid make" data-text="make"></button>
+    </footer>
+    <p class="working" role="status"></p>
+    <section class="done" tabindex="-1">
+      <h2 data-text="done"></h2>
+      <p data-text="install"></p>
+      <div class="files"></div>
+      <button type="button" class="line back" data-text="back"></button>
+    </section>
+    <div class="problems" role="alert"></div>
+  </body>
+</html>

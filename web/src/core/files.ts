@@ -1,8 +1,14 @@
 import { unzipSync } from "fflate";
 import { ModError } from "./errors";
 
+/** Anything that serves a mod's files by path. */
+export interface Files {
+  has(path: string): boolean;
+  get(path: string): Uint8Array;
+}
+
 /** A mod's files by path. The game ignores upper and lower case, so lookups do too. */
-export class ModFiles {
+export class ModFiles implements Files {
   private readonly byLower = new Map<string, string>();
 
   constructor(readonly entries: Map<string, Uint8Array>) {
@@ -29,8 +35,18 @@ export class ModFiles {
   }
 }
 
-const MAX_BYTES = 1024 ** 3;
-const MAX_FILES = 5000;
+export const MAX_BYTES = 1024 ** 3;
+export const MAX_FILES = 5000;
+
+/** The finished zip gets unpacked by others, so it must not carry escaping paths. */
+export function checkPath(name: string): string {
+  const path = name.replaceAll("\\", "/");
+  // empty parts count too: "mod//x" would turn into "/x" once the mod's folder is cut off
+  if (/[:\0]/.test(path) || path.split("/").some((p) => p === "" || p === "." || p === "..")) {
+    throw new ModError("bad-model", `path not allowed: ${name}`);
+  }
+  return path;
+}
 
 export function unzip(zip: Uint8Array, maxBytes = MAX_BYTES): Map<string, Uint8Array> {
   let total = 0;
@@ -51,13 +67,7 @@ export function unzip(zip: Uint8Array, maxBytes = MAX_BYTES): Map<string, Uint8A
   }
   const out = new Map<string, Uint8Array>();
   for (const [name, data] of Object.entries(files)) {
-    const path = name.replaceAll("\\", "/");
-    // the finished zip gets unpacked by others, so it must not carry escaping paths
-    // empty parts count too: "mod//x" would turn into "/x" once the mod's folder is cut off
-    if (path.includes(":") || path.split("/").some((p) => p === "" || p === "." || p === "..")) {
-      throw new ModError("bad-model", `path not allowed: ${name}`);
-    }
-    out.set(path, data);
+    out.set(checkPath(name), data);
   }
   return out;
 }

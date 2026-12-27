@@ -2,8 +2,11 @@ import "./style.css";
 import { type ColorInput, type PaintColor, parseColors } from "./core/colors";
 import { COLORS, type RGB } from "./core/config";
 import { ModError } from "./core/errors";
-import { type LoadedMod, openMod } from "./core/mod";
+import { findConfig, type LoadedMod, openMod } from "./core/mod";
+import { type Machine, openPack, type Pack } from "./core/pack";
+import { findRegion, removePatch } from "./core/pick";
 import { en } from "./i18n/en";
+import { MachineKit } from "./view/machine";
 import { type Daytime, Slope } from "./view/slope";
 import type { Job, Report } from "./worker";
 import BuildWorker from "./worker?worker&inline";
@@ -18,12 +21,19 @@ const problems = $(".problems");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const hex = (c: RGB) => `#${c.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
 
-type State = "empty" | "loading" | "edit" | "working" | "done";
-const setState = (s: State) => (document.body.dataset.state = s);
+type State = "empty" | "loading" | "machines" | "panels" | "edit" | "working" | "done";
+const STEPS: Record<State, string> = { empty: "open", loading: "open", machines: "open", panels: "mark", edit: "color", working: "save", done: "save" };
+function setState(s: State) {
+  document.body.dataset.state = s;
+  for (const node of document.querySelectorAll<HTMLElement>("[data-step]")) {
+    if (node.dataset.step === STEPS[s]) node.setAttribute("aria-current", "step");
+    else node.removeAttribute("aria-current");
+  }
+}
 
 function make<K extends keyof HTMLElementTagNameMap>(
   tag: K,
-  props: Partial<Record<keyof HTMLInputElement | "href" | "download", unknown>>,
+  props: Partial<Record<keyof HTMLInputElement | "href" | "download" | "htmlFor", unknown>>,
   ...children: Node[]
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -45,21 +55,57 @@ try {
 }
 
 const fromList = (name: string): ColorInput => ({ name: name[0].toUpperCase() + name.slice(1), paint: `#${COLORS[name]}` });
-const inputs: ColorInput[] = ["white", "red", "yellow"].map(fromList);
+// one machine to start with, in a color that stands out from the usual red, white and grey
+const inputs: ColorInput[] = [fromList("yellow")];
 /** the last fleet without mistakes, which is what the machines show */
 let fleet: PaintColor[] = parseColors(inputs);
 const mods = new Map<string, { zip: Uint8Array; mod: LoadedMod }>();
+/** a mod without ready-made settings, and the machine picked from it */
+let other: { name: string; zip: Uint8Array; pack: Pack; machine?: Machine; kit?: MachineKit } | null = null;
 
 // ---- layout
 
-const laneWidth = () => Math.min(Math.max(innerWidth / inputs.length, 350), 600);
+// in a low window the machines shrink, so the fields below still fit
+const laneWidth = () => Math.min(Math.max(innerWidth / inputs.length, 350), 600, Math.max(innerHeight * 0.6, 350));
 
-function draw() {
+type View = [count: number, first: number];
+let shown: View = [1, 0];
+let gliding = 0;
+
+function view(): View {
   const width = laneWidth();
   const state = document.body.dataset.state as State;
   // the whole fleet drives off together, while editing it may be wider than the window
-  if (state === "working" || state === "done") slope.frame(innerWidth, innerHeight, Math.max(innerWidth / width, inputs.length), 0);
-  else slope.frame(innerWidth, innerHeight, innerWidth / width, scroller.scrollLeft / width);
+  if (state === "working" || state === "done") return [Math.max(innerWidth / width, inputs.length), 0];
+  if (state === "panels") return slope.closeUp(innerWidth, innerHeight);
+  return [innerWidth / width, scroller.scrollLeft / width];
+}
+
+/** Moves the camera from an earlier view to the current one, so it stays clear which machine is which. */
+function glide(from: View) {
+  cancelAnimationFrame(gliding);
+  gliding = 0;
+  if (calm.matches) return draw();
+  const start = performance.now();
+  document.body.classList.add("gliding");
+  const step = (now: number) => {
+    const t = Math.min(Math.max((now - start) / 700, 0), 1);
+    const ease = t * t * (3 - 2 * t);
+    const to = view();
+    shown = [from[0] + (to[0] - from[0]) * ease, from[1] + (to[1] - from[1]) * ease];
+    gliding = t < 1 ? requestAnimationFrame(step) : 0;
+    if (!gliding) document.body.classList.remove("gliding");
+    slope.frame(innerWidth, innerHeight, ...shown);
+    slope.render();
+  };
+  step(start);
+}
+
+function draw() {
+  const state = document.body.dataset.state;
+  if (gliding) return;
+  shown = view();
+  slope.frame(innerWidth, innerHeight, ...shown);
   if (state === "done") fleet.forEach((_, i) => slope.drive(i, slope.wayOut(i)));
   slope.render();
 }
@@ -67,6 +113,9 @@ function draw() {
 function layout() {
   const width = laneWidth();
   lanes.style.width = `${width * inputs.length}px`;
+  cancelAnimationFrame(gliding);
+  gliding = 0;
+  document.body.classList.remove("gliding");
   draw();
   [...lanes.children].forEach((node, i) => {
     Object.assign((node as HTMLElement).style, {
@@ -111,7 +160,7 @@ function refresh() {
     [...lanes.children].forEach((node, i) => {
       const [paint, lettering] = node.querySelectorAll<HTMLInputElement>("input[type=color]");
       paint.value = hex(fleet[i].color).toLowerCase();
-      lettering.value = hex(fleet[i].lettering).toLowerCase();
+      if (lettering) lettering.value = hex(fleet[i].lettering).toLowerCase();
     });
   }
   $<HTMLButtonElement>(".make").disabled = !ok || !inputs.length;
@@ -138,7 +187,7 @@ function row(input: ColorInput, key: "paint" | "lettering", placeholder: string)
 }
 
 function lane(input: ColorInput): HTMLElement {
-  const name = make("input", { className: "name", value: input.name, ariaLabel: text.name, spellcheck: false, autocomplete: "off", maxLength: 24 });
+  const name = make("input", { className: "name", id: `name-${inputs.indexOf(input)}`, value: input.name, spellcheck: false, autocomplete: "off", maxLength: 24 });
   name.addEventListener("input", () => {
     input.name = name.value;
     refresh();
@@ -147,15 +196,17 @@ function lane(input: ColorInput): HTMLElement {
   remove.addEventListener("click", () => {
     inputs.splice(inputs.indexOf(input), 1);
     build();
-    (lanes.querySelector<HTMLElement>(".remove:not(:disabled)") ?? $(".add")).focus();
+    (lanes.querySelector<HTMLElement>(".remove:not([hidden])") ?? $(".add")).focus();
   });
-  remove.disabled = inputs.length === 1;
-  return make("fieldset", { className: "lane" }, name, make("p", { className: "wrong" }), row(input, "paint", ""), row(input, "lettering", text.auto), remove);
+  remove.hidden = inputs.length === 1;
+  return make("fieldset", { className: "lane" }, make("div", { className: "label" }, make("label", { textContent: text.name, htmlFor: name.id }), remove), name, make("p", { className: "wrong" }), row(input, "paint", ""), ...(other ? [] : [row(input, "lettering", text.auto)]));
 }
 
 function build() {
   // machines follow the fields even while another field still has a mistake
   slope.setColors(inputs.map((c) => (valid(c) ? parseColors([c])[0] : fleet[0])));
+  slope.turn(angle);
+  $(".guide-color").textContent = other ? text.colorHint : text.colorHintReady;
   lanes.replaceChildren(...inputs.map(lane));
   layout();
   refresh();
@@ -167,23 +218,28 @@ $(".add").addEventListener("click", () => {
   let n = inputs.length + 1;
   while (used.has(`color ${n}`)) n++;
   inputs.push(free ? fromList(free) : { name: `Color ${n}`, paint: "#7A8088" });
+  const from = shown;
   build();
   scroller.scrollLeft = scroller.scrollWidth;
+  glide(from);
   lanes.querySelector<HTMLInputElement>(".lane:last-child .name")!.select();
 });
 
 // ---- turning the machines
 
 let angle = 0;
+const usesMachine = () => document.body.dataset.state === "panels";
 scroller.addEventListener("pointerdown", (e) => {
   if ((e.target as Element).closest(".lane") || e.button !== 0) return;
   const start = { x: e.clientX, angle };
   const move = (m: PointerEvent) => {
+    if (usesMachine() && Math.abs(m.clientX - start.x) < 5) return;
     angle = start.angle + (m.clientX - start.x) * 0.008;
     slope.turn(angle);
     slope.render();
   };
-  const end = () => {
+  const end = (u: PointerEvent) => {
+    if (usesMachine() && u.type === "pointerup" && Math.hypot(u.clientX - start.x, u.clientY - e.clientY) < 5) mark(u.clientX, u.clientY);
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", end);
     removeEventListener("pointercancel", end);
@@ -193,7 +249,113 @@ scroller.addEventListener("pointerdown", (e) => {
   addEventListener("pointercancel", end);
 });
 
+// ---- marking the paint of other mods
+
+// no real machine has this color, so marked parts are easy to spot
+const MARKED: PaintColor = { label: "", slug: "", color: [255, 45, 155], lettering: [255, 45, 155] };
+
+function showMarks() {
+  slope.clear();
+  slope.setColors([MARKED]);
+  slope.turn(angle);
+  const plan = other!.kit!.plan;
+  const any = plan.textures.length + plan.materials.length > 0;
+  $<HTMLButtonElement>(".next").disabled = !any;
+  $(".tip").textContent = any ? text.marked : text.clickHint;
+  draw();
+}
+
+function mark(x: number, y: number) {
+  const kit = other!.kit!;
+  const hit = slope.hit(x, y);
+  if (!hit) {
+    $(".tip").textContent = text.notPaint;
+    return;
+  }
+  if (!hit.texture) kit.toggleFlat(hit.material);
+  else {
+    const img = kit.picture(hit.texture)!;
+    const old = kit.regions(hit.texture);
+    const left = removePatch(img, old, hit.x, hit.y);
+    const same = left.length === old.length && left.every((r, i) => r === old[i]);
+    kit.setRegions(hit.texture, same ? [...old, findRegion(img, hit.x, hit.y)] : left);
+  }
+  showMarks();
+}
+
+async function choose(machine: Machine) {
+  problems.replaceChildren();
+  setState("loading");
+  await new Promise((r) => setTimeout(r, 50));
+  try {
+    const kit = new MachineKit({ files: other!.pack.files, model: machine.model });
+    slope.setKit(kit);
+    Object.assign(other!, { machine, kit });
+    angle = 0;
+  } catch (e) {
+    problems.append(make("p", {}, make("b", { textContent: machine.name }), document.createTextNode(` ${text.errors[e instanceof ModError ? e.code : "unknown"]}`)));
+    return setState(other!.pack.machines.length > 1 ? "machines" : "empty");
+  }
+  startMarking();
+}
+
+function startMarking() {
+  setState("panels");
+  showMarks();
+}
+
+function showMachines() {
+  const { machines } = other!.pack;
+  $(".choices").replaceChildren(
+    ...machines.map((m) => {
+      const b = make("button", { type: "button", className: "line", textContent: m.name });
+      b.addEventListener("click", () => choose(m));
+      return b;
+    }),
+  );
+  $(".which-hint").textContent = text.whichHint(machines.length);
+  $(".other").hidden = machines.length < 2;
+  if (machines.length === 1) return choose(machines[0]);
+  slope.clear();
+  slope.setColors([]);
+  setState("machines");
+  draw();
+}
+
+$(".other").addEventListener("click", showMachines);
+$(".change").addEventListener("click", () => {
+  const from = shown;
+  startMarking();
+  glide(from);
+});
+$(".next").addEventListener("click", () => {
+  problems.replaceChildren();
+  const from = shown;
+  slope.clear();
+  setState("edit");
+  build();
+  glide(from);
+});
+
 // ---- opening mods
+
+function openFile(name: string, zip: Uint8Array) {
+  let pack: Pack | null = null;
+  let why: unknown;
+  try {
+    pack = openPack(zip);
+  } catch (e) {
+    why = e;
+  }
+  if (pack && !findConfig(pack.files)) return { name, zip, pack };
+  try {
+    const mod = openMod(zip);
+    mods.set(mod.config.name, { zip, mod });
+  } catch (e) {
+    throw e instanceof ModError && e.code === "unsupported-mod" && why ? why : e;
+  }
+  return null;
+}
 
 async function open(files: File[]) {
   const state = document.body.dataset.state as State;
@@ -202,16 +364,23 @@ async function open(files: File[]) {
   setState("loading");
   // lets the browser show the message before the heavy part
   await new Promise((r) => setTimeout(r, 50));
+  const found: NonNullable<typeof other>[] = [];
   for (const file of files) {
     try {
-      const zip = new Uint8Array(await file.arrayBuffer());
-      const mod = openMod(zip);
-      mods.set(mod.config.name, { zip, mod });
+      const pack = openFile(file.name, new Uint8Array(await file.arrayBuffer()));
+      if (pack) found.push(pack);
     } catch (e) {
       const code = e instanceof ModError ? e.code : "unknown";
       problems.append(make("p", {}, make("b", { textContent: file.name }), document.createTextNode(` ${text.errors[code]}`)));
     }
   }
+  // the ready-made pair goes together, any other mod is painted on its own
+  for (const p of mods.size ? found : found.slice(1)) {
+    problems.append(make("p", {}, make("b", { textContent: p.name }), document.createTextNode(` ${text.errors["one-pack"]}`)));
+  }
+  other = mods.size ? null : (found[0] ?? null);
+  document.body.toggleAttribute("data-pack", !!other);
+  if (other) return showMachines();
   if (!mods.size) return setState("empty");
   try {
     slope.setMods([...mods.values()].map((m) => m.mod));
@@ -221,8 +390,8 @@ async function open(files: File[]) {
     problems.append(make("p", { textContent: text.errors[e instanceof ModError ? e.code : "unknown"] }));
     return setState("empty");
   }
-  setState("edit");
   angle = 0;
+  setState("edit");
   build();
 }
 
@@ -257,15 +426,17 @@ $(".make").addEventListener("click", () => {
   slope.turn(0);
   draw();
 
-  const zips = [...mods.values()].map((m) => m.zip);
+  const zips = other ? [] : [...mods.values()].map((m) => m.zip);
   const colors = fleet;
-  const steps = zips.length * colors.length;
+  const jobs = other ? 1 : zips.length;
+  const steps = jobs * colors.length;
   const finished = colors.map(() => 0);
   const metres = colors.map(() => 0);
   let ready = false;
   let failed = false;
 
   const finish = () => {
+    $(".install").textContent = text.install(links.length);
     setState("done");
     draw();
     $(".done").focus();
@@ -278,7 +449,7 @@ $(".make").addEventListener("click", () => {
     let arrived = true;
     colors.forEach((_, i) => {
       // creeps towards the next stage while that one is still being painted
-      const stage = Math.min((finished[i] + (ready ? 1 : 0.85)) / zips.length, 1) * slope.wayOut(i);
+      const stage = Math.min((finished[i] + (ready ? 1 : 0.85)) / jobs, 1) * slope.wayOut(i);
       const speed = ready ? 16 : Math.min(7, (stage - metres[i]) * 0.9);
       metres[i] = Math.min(stage, metres[i] + Math.max(speed, 0) * dt);
       if (metres[i] < slope.wayOut(i)) arrived = false;
@@ -316,6 +487,7 @@ $(".make").addEventListener("click", () => {
     }
   });
   const job: Job = { zips, colors };
+  if (other) job.pack = { zip: other.zip, name: other.name, xml: other.machine!.xml, plan: other.kit!.plan };
   worker.postMessage(job);
 });
 

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { PaintColor } from "../core/colors";
 import type { LoadedMod } from "../core/mod";
-import { type Coat, MachineKit, newCoat, setCoat } from "./machine";
+import { type Coat, MachineKit, newCoat, setCoat, type Hit } from "./machine";
 
 /** Lane width in meters, a little more than the tiller. */
 const LANE = 7.9;
@@ -83,6 +83,7 @@ export class Slope {
   private readonly dusk = { value: 0 };
   private readonly angle = { value: 0 };
   private view = { first: 0, run: 0 };
+  private size = "";
   private readonly glow = new THREE.SpriteMaterial({ map: glowTexture(), color: "#fff0c9", blending: THREE.AdditiveBlending, depthWrite: false, visible: false });
   private readonly sky = new THREE.HemisphereLight();
   private readonly sun = new THREE.DirectionalLight();
@@ -128,10 +129,39 @@ export class Slope {
       const offset = new THREE.Vector3();
       // the tiller hangs on the snowcat, or stands alone when there is none
       if (cat && m !== cat) offset.fromArray(cat.config.hitch).sub(new THREE.Vector3().fromArray(m.config.hitch));
-      this.kits.push({ kit: new MachineKit(m), offset });
+      this.kits.push({ kit: new MachineKit({ files: m.files, model: `${m.config.vehicle}.i3d`, config: m.config }), offset });
     }
+    this.clear();
+  }
+
+  /** Shows a single machine that has no ready-made settings. */
+  setKit(kit: MachineKit) {
+    for (const old of this.kits) old.kit.dispose();
+    this.kits.length = 0;
+    this.kits.push({ kit, offset: kit.offset });
+    this.clear();
+  }
+
+  /** Drops the parked machines, so the next colors are built from the current marks. */
+  clear() {
     for (const l of this.lanes) this.scene.remove(l.group);
     this.lanes.length = 0;
+  }
+
+  /** What lies under a point of the window, on the first machine. */
+  hit(x: number, y: number): Hit | null {
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((x / w) * 2 - 1, 1 - (y / h) * 2), this.camera);
+    this.lanes[0].group.updateMatrixWorld(true);
+    return this.kits[0].kit.hit(ray, this.lanes[0].group);
+  }
+
+  /** The lanes to frame for one machine, large, in the middle. */
+  closeUp(width: number, height: number): [count: number, first: number] {
+    // the text below keeps its size, so a low window leaves less room for the machine
+    const count = Math.max(1.05, Math.min(1.7, (width / height) * 0.95)) * Math.max(1, 800 / height);
+    return [count, -(count - 1) / 2 - 0.05];
   }
 
   setColors(colors: PaintColor[]) {
@@ -194,8 +224,12 @@ export class Slope {
 
   /** Shows `count` lanes across the canvas, starting at lane `first`. Both may be fractions. */
   frame(width: number, height: number, count: number, first: number) {
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.renderer.setSize(width, height, false);
+    const size = `${width}/${height}/${devicePixelRatio}`;
+    if (size !== this.size) {
+      this.size = size;
+      this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      this.renderer.setSize(width, height, false);
+    }
     const across = (count * LANE) / Math.cos(VIEW);
     const tall = (height * across) / width;
     this.view = { first, run: (tall * 0.63) / Math.sin(TILT) + 9 };

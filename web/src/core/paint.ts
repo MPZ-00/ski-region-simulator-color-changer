@@ -5,7 +5,7 @@ const NEAR = 6;
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
 /** Marks every pixel within NEAR pixels (square) of a set one. */
-function grow(mask: Uint8Array, width: number, height: number): Uint8Array {
+export function grow(mask: Uint8Array, width: number, height: number): Uint8Array {
   const pass = (src: Uint8Array, lines: number, length: number, step: number, lineStep: number) => {
     const out = new Uint8Array(src.length);
     for (let l = 0; l < lines; l++) {

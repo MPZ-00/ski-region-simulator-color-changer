@@ -1,6 +1,6 @@
 import type { Camera } from "./config";
 import type { Pixels } from "./image";
-import type { Item, Material, Matrix, Model } from "./model";
+import { isMirrored, type Item, type Material, type Matrix, type Model } from "./model";
 
 type Vec = [number, number, number];
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -46,8 +46,17 @@ function normalMatrix(m: Matrix): number[] {
   ];
 }
 
-/** Draws a model without WebGL, so shop icons can be made in a worker. Mirrors render.py. */
-export function render(model: Model, texture: (path: string) => Pixels | null, camera: Camera, size: number): Pixels {
+/**
+ * Draws a model without WebGL, so shop icons can be made in a worker. Mirrors render.py.
+ * With frontOnly, faces seen from behind are skipped: some mods put two colors back to back in the same place.
+ */
+export function render(
+  model: Model,
+  texture: (path: string) => Pixels | null,
+  camera: Camera,
+  size: number,
+  frontOnly = false,
+): Pixels {
   const az = (camera.az * Math.PI) / 180;
   const el = (camera.el * Math.PI) / 180;
   const fwd: Vec = [-Math.sin(az) * Math.cos(el), -Math.sin(el), -Math.cos(az) * Math.cos(el)];
@@ -83,6 +92,7 @@ export function render(model: Model, texture: (path: string) => Pixels | null, c
     const { positions: src, normals, uvs, triangles } = shape;
     const m = item.matrix;
     const nm = normalMatrix(m);
+    const mirrored = isMirrored(m);
     const P = new Float64Array(src.length);
     const N = new Float64Array(src.length);
     for (let i = 0; i < src.length; i += 3) {
@@ -106,6 +116,7 @@ export function render(model: Model, texture: (path: string) => Pixels | null, c
         const [x2, y2, z2] = [P[c * 3], P[c * 3 + 1], P[c * 3 + 2]];
         const d = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
         if (!(Math.abs(d) >= 1e-9)) continue;
+        if (frontOnly && d > 0 !== mirrored) continue;
         const yEnd = Math.min(size - 1, Math.trunc(Math.max(y0, y1, y2)) + 1);
         const xEnd = Math.min(size - 1, Math.trunc(Math.max(x0, x1, x2)) + 1);
         const xStart = Math.max(0, Math.trunc(Math.min(x0, x1, x2)));

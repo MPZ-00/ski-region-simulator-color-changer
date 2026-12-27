@@ -1,0 +1,216 @@
+import { Archive } from "./archive";
+import type { PaintColor } from "./colors";
+import type { RGB } from "./config";
+import { ModError } from "./errors";
+import { resolvePath } from "./files";
+import { encodeDxt1, encodePng, isSticker, type Pixels, shrink } from "./image";
+import { bendTracks, decodeText, encodeText, fitCamera, readModel, readTexture, tryTexture } from "./model";
+import { applyPaint } from "./paint";
+import { type PaintPlan, splitRegions } from "./pick";
+import { render } from "./render";
+
+/** One shop item of a mod. */
+export interface Machine {
+  name: string;
+  xml: string;
+  model: string;
+  icon: string;
+}
+
+export interface Pack {
+  files: Archive;
+  machines: Machine[];
+}
+
+// marks files this tool made, so a finished zip can be dropped again for another machine
+const MARK = "_paint_";
+const OURS = new RegExp(`${MARK}[a-z0-9]+\\.xml$`, "i");
+
+interface Text {
+  text: string;
+  save(text: string): Uint8Array;
+}
+
+/** Older mods are not always UTF-8, and a wrong guess would break their umlauts. */
+function readText(bytes: Uint8Array): Text {
+  try {
+    const text = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(bytes);
+    return { text, save: (t) => new TextEncoder().encode(t) };
+  } catch {
+    return { text: decodeText(bytes), save: (t) => encodeText(t.replace(/[^\0-\xff]/gu, (c) => `&#${c.codePointAt(0)};`)) };
+  }
+}
+
+/** Blanks out comments but keeps every position. */
+const withoutComments = (t: string) => t.replace(/<!--[\s\S]*?-->/g, (c) => " ".repeat(c.length));
+const plain = (t: string) =>
+  t
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function shopItems(desc: string): { start: number; end: number; xml: string; icon: string; name: string }[] {
+  const clean = withoutComments(desc);
+  return [...clean.matchAll(/<storeItem>[\s\S]*?<\/storeItem>/g)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+    xml: plain(/<xmlFilename>([\s\S]*?)<\/xmlFilename>/.exec(m[0])?.[1] ?? ""),
+    icon: /<image\b[^>]*\bactive="([^"]*)"/.exec(m[0])?.[1] ?? "",
+    name: plain(/<name>([\s\S]*?)<\/name>/.exec(m[0])?.[1] ?? ""),
+  }));
+}
+
+const modelIn = (xml: string) => plain(/<filename>([\s\S]*?)<\/filename>/.exec(withoutComments(xml))?.[1] ?? "");
+
+export function openPack(zip: Uint8Array): Pack {
+  const files = new Archive(zip);
+  if (!files.has("modDesc.xml")) throw new ModError("not-a-mod");
+  const machines: Machine[] = [];
+  const seen = new Set<string>();
+  for (const item of shopItems(readText(files.get("modDesc.xml")).text)) {
+    if (OURS.test(item.xml)) continue;
+    try {
+      const xml = resolvePath("", item.xml);
+      if (seen.has(xml.toLowerCase()) || !files.has(xml)) continue;
+      const model = resolvePath("", modelIn(readText(files.get(xml)).text));
+      if (!/\.i3d$/i.test(model) || !files.has(model)) continue;
+      seen.add(xml.toLowerCase());
+      machines.push({ name: item.name || xml, xml, model, icon: item.icon });
+    } catch (e) {
+      // one broken item should not hide the others
+      if (!(e instanceof ModError)) throw e;
+    }
+  }
+  if (!machines.length) throw new ModError("unsupported-mod");
+  // packs reuse shop names for variants, and only the file name tells those apart
+  const names = machines.map((m) => m.name);
+  for (const m of machines) {
+    if (names.filter((n) => n === m.name).length > 1) m.name += ` (${m.xml.split("/").at(-1)!.replace(/\.xml$/i, "")})`;
+  }
+  return { files, machines };
+}
+
+const tag = (path: string, slug: string, ext?: string) => {
+  const dot = path.lastIndexOf(".");
+  return `${path.slice(0, dot)}${MARK}${slug}${ext ?? path.slice(dot)}`;
+};
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const anySlash = (path: string) => path.split("/").map(escaped).join("[\\\\/]+");
+const attr = (t: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*"([^"]*)"`).exec(t)?.[1];
+
+/** Points the model at the painted textures and gives plain materials their new color. */
+function paintModel(text: string, dir: string, textures: Map<string, string>, materials: Set<string>, color: RGB): string {
+  const value = color.map((c) => (c / 255).toFixed(4)).join(" ");
+  return text
+    .replace(/<File\b[^>]*>/g, (t) => {
+      const name = attr(t, "filename");
+      let path = "";
+      try {
+        path = resolvePath(dir, name ?? "").toLowerCase();
+      } catch {
+        return t;
+      }
+      const painted = textures.get(path);
+      if (!painted || !name) return t;
+      const cut = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1;
+      return t.replace(`"${name}"`, () => `"${name.slice(0, cut)}${painted}"`);
+    })
+    .replace(/<Material\b[^>]*>/g, (t) => {
+      if (!materials.has(attr(t, "materialId") ?? "")) return t;
+      const old = attr(t, "diffuseColor");
+      if (old === undefined) return t.replace(/<Material\b/, `<Material diffuseColor="${value} 1"`);
+      return t.replace(/(\sdiffuseColor\s*=\s*)"[^"]*"/, (_, lead) => `${lead}"${value} ${old.trim().split(/\s+/)[3] ?? 1}"`);
+    });
+}
+
+/** Adds one shop item per color for the chosen machine. Everything else in the pack stays as it is. */
+export function buildPack(
+  { files, machines }: Pack,
+  xmlPath: string,
+  plan: PaintPlan,
+  colors: PaintColor[],
+  onProgress?: (done: number, total: number) => void,
+): Uint8Array<ArrayBuffer> {
+  if (!colors.length) throw new ModError("no-colors");
+  const machine = machines.find((m) => m.xml === xmlPath);
+  if (!machine || !(plan.textures.length + plan.materials.length)) throw new ModError("bad-model", "nothing to paint");
+  // textures are shared between machines, so their copies carry the machine's name too
+  const own = machine.xml.split("/").at(-1)!.replace(/\.xml$/i, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const added = new Map<string, Uint8Array>();
+  const desc = readText(files.get("modDesc.xml"));
+  const vehicle = readText(files.get(machine.xml));
+  const modelText = decodeText(files.get(machine.model));
+  const dir = machine.model.split("/").slice(0, -1).join("/");
+  const item = shopItems(desc.text).find((i) => i.xml && resolvePath("", i.xml).toLowerCase() === machine.xml.toLowerCase())!;
+  const entry = desc.text.slice(item.start, item.end);
+
+  const layers = plan.textures.map(({ path, regions }) => {
+    const img = readTexture(files, path);
+    if (!img) throw new ModError("bad-texture", path);
+    return { path, layers: splitRegions(img, regions) };
+  });
+  const model = bendTracks(readModel(files, machine.model));
+  const camera = fitCamera(model, /groom|fr(ae|ä|ai)s|tiller/i.test(machine.model + machine.name) ? 150 : 60);
+  const originals = new Map<string, Pixels | null>();
+  const icon = item.icon ? tag(resolvePath("", item.icon), "", ".dds") : "";
+  let entries = "";
+
+  colors.forEach((c, n) => {
+    onProgress?.(n, colors.length);
+    const xmlOut = tag(machine.xml, c.slug);
+    if (files.has(xmlOut)) throw new ModError("color-exists", c.label);
+    const painted = new Map<string, Pixels>();
+    const names = new Map<string, string>();
+    for (const { path, layers: l } of layers) {
+      const img = applyPaint(l, c.color, c.lettering, []);
+      const to = tag(path, own + c.slug, ".png");
+      painted.set(path.toLowerCase(), img);
+      names.set(path.toLowerCase(), to.split("/").at(-1)!);
+      added.set(to, encodePng(img));
+    }
+    const plainColors = new Set(plan.materials);
+    const modelOut = tag(machine.model, c.slug);
+    added.set(modelOut, encodeText(paintModel(modelText, dir, names, plainColors, c.color)));
+
+    const slashes = new RegExp(anySlash(machine.model), "gi");
+    let xml = vehicle.text.replace(slashes, () => modelOut);
+    if (xml === vehicle.text) throw new ModError("bad-model", `${machine.model} not found`);
+    const cut = xml.indexOf("</name>");
+    if (cut >= 0) {
+      const from = xml.lastIndexOf("<name>", cut);
+      const name = xml.slice(from, cut);
+      const label = / *<\/[a-z]{2}>/.test(name) ? name.replace(/<\/([a-z]{2})>/g, (_, lang) => ` ${c.label}</${lang}>`) : `${name} ${c.label}`;
+      xml = xml.slice(0, from) + label + xml.slice(cut);
+    }
+    added.set(xmlOut, vehicle.save(xml));
+
+    let shop = entry
+      .replace(/(<xmlFilename>)[\s\S]*?(<\/xmlFilename>)/, (_, a, b) => a + xmlOut + b)
+      .replace(/(<name>\s*(?:<!\[CDATA\[)?[\s\S]*?)(\s*(?:\]\]>)?\s*<\/name>)/g, (_, a, b) => `${a} - ${c.label}${b}`);
+    if (icon) {
+      const iconOut = icon.replace(`${MARK}.dds`, `${MARK}${own}${c.slug}.dds`);
+      shop = shop.replace(/(<image\b[^>]*\bactive=)"[^"]*"/, (_, a) => `${a}"${iconOut}"`);
+      const original = (path: string) => {
+        if (!originals.has(path)) originals.set(path, tryTexture(files, path));
+        return originals.get(path)!;
+      };
+      const texture = (path: string) => painted.get(path.toLowerCase()) ?? original(path);
+      const materials = new Map(
+        [...model.materials].map(([id, m]) => {
+          const img = m.texture && !m.glow ? original(m.texture) : null;
+          const color = plainColors.has(id) ? c.color.map((v) => v / 255) : m.color;
+          return [id, { ...m, color, blended: m.blended || (!!img && isSticker(img)) }];
+        }),
+      );
+      added.set(iconOut, encodeDxt1(shrink(render({ ...model, materials }, texture, camera, 1024, true), 4)));
+    }
+    entries += `\r\n\t\t${shop}`;
+  });
+
+  added.set("modDesc.xml", desc.save(desc.text.slice(0, item.end) + entries + desc.text.slice(item.end)));
+  const zip = files.append(added);
+  onProgress?.(colors.length, colors.length);
+  return zip;
+}

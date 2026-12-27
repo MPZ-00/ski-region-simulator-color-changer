@@ -173,6 +173,28 @@ export function encodePng({ width, height, data, alpha }: Pixels): Uint8Array {
 const expand = (c: number) => [((c >> 11) * 255 + 15) / 31, (((c >> 5) & 63) * 255 + 31) / 63, ((c & 31) * 255 + 15) / 31].map(Math.floor);
 
 /** Reads DXT1, DXT3 and DXT5. The game's .tex files are the same format. */
+function decodePlainDds(bytes: Uint8Array, view: DataView, width: number, height: number): Pixels {
+  const size = view.getUint32(88, true) / 8;
+  const shifts = [92, 96, 100, 104].map((o) => [0xff, 0xff00, 0xff0000, 0xff000000].indexOf(view.getUint32(o, true)));
+  if ((size !== 3 && size !== 4) || shifts.slice(0, 3).some((s) => s < 0 || s >= size)) throw new ModError("bad-texture", "bit layout");
+  if (bytes.length < 128 + width * height * size) throw new ModError("bad-texture", "cut off");
+  const alpha = size === 4 && shifts[3] >= 0;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    for (let c = 0; c < 3; c++) data[i * 4 + c] = bytes[128 + i * size + shifts[c]];
+    data[i * 4 + 3] = alpha ? bytes[128 + i * size + shifts[3]] : 255;
+  }
+  return { width, height, data, alpha };
+}
+
+/** Stickers are mostly empty, and not every mod marks them as see-through. */
+export function isSticker(img: Pixels): boolean {
+  if (!img.alpha) return false;
+  let clear = 0;
+  for (let i = 3; i < img.data.length; i += 4) if (img.data[i] < 128) clear++;
+  return clear > (img.data.length / 4) * 0.6;
+}
+
 export function decodeDds(bytes: Uint8Array): Pixels {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 128 || view.getUint32(0) !== 0x44445320) throw new ModError("bad-texture");
@@ -180,6 +202,7 @@ export function decodeDds(bytes: Uint8Array): Pixels {
   const width = view.getUint32(16, true);
   const kind = String.fromCharCode(...bytes.subarray(84, 88));
   if (width > MAX_SIDE || height > MAX_SIDE) throw new ModError("too-large");
+  if (view.getUint32(80, true) & 0x40) return decodePlainDds(bytes, view, width, height);
   if (!["DXT1", "DXT3", "DXT5"].includes(kind)) throw new ModError("bad-texture", kind);
   const size = kind === "DXT1" ? 8 : 16;
   const across = Math.ceil(width / 4);

@@ -18,6 +18,14 @@ npm run build
 
 The finished page is `web/dist/color-changer.html`.
 
+### Other mods
+The page also takes mods it doesn't know, such as packs with several machines. Drop the zip, pick a machine and click its paint. Marked parts turn pink, a second click takes them out again. Then choose colors as usual.
+
+- Only the machine you picked gets new shop items. The rest of the pack stays as it is.
+- To paint another machine from the same pack, drop the finished zip again.
+- Lettering and stickers keep their color.
+- Parts that share the same spot in a texture change together.
+
 ## With the script
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python and the packages for you.
 
@@ -57,8 +65,8 @@ The original paint is blue. For every texture pixel it works out how much of it 
 
 Each color gets its own textures, model file and shop entry inside the same mod, so the mod's scripts load only once.
 
-## Other mods
-Only these two mods are set up. Another one needs an entry in `mods.json`: its textures, the blue they are painted with, and its logo files. This only works for mods with blue paint.
+## Other mods with the script
+The script only knows these two mods. Another one needs an entry in `mods.json`: its textures, the blue they are painted with, and its logo files. This only works for mods with blue paint.
 
 ## License
 The code is AGPL-3.0, see [LICENSE](LICENSE). The mods belong to their authors. Ask them before you share recolored versions.

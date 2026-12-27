@@ -2,9 +2,9 @@ import { zipSync, type Zippable } from "fflate";
 import type { PaintColor } from "./colors";
 import { type ModConfig, MODS } from "./config";
 import { ModError } from "./errors";
-import { ModFiles, unzip } from "./files";
+import { type Files, ModFiles, unzip } from "./files";
 import { decodePng, encodeDxt1, encodePng, type Pixels, shrink } from "./image";
-import { decodeText, readModel, readTexture } from "./model";
+import { decodeText, encodeText, readModel, readTexture } from "./model";
 import { applyPaint, refill, splitPaint } from "./paint";
 import { render } from "./render";
 
@@ -17,12 +17,6 @@ export interface LoadedMod {
 const fromUtf8 = (b: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
 const toUtf8 = (s: string) => new TextEncoder().encode(s);
 
-function toBytes(text: string): Uint8Array {
-  const out = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-  return out;
-}
-
 function swap(text: string, from: string, to: string): string {
   const pattern = new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
   if (text.search(pattern) < 0) throw new ModError("bad-model", `${from} not found`);
@@ -34,6 +28,10 @@ function tag(path: string, slug: string): string {
   return `${path.slice(0, dot)}_${slug}${path.slice(dot)}`;
 }
 
+/** Finds the ready-made settings for a mod. Related mods share the model path, so the painted files have to match too. */
+export const findConfig = (files: Files) =>
+  MODS.find((m) => [`${m.vehicle}.i3d`, `${m.vehicle}.xml`, m.icon, ...Object.keys(m.paint), ...m.logos].every((f) => files.has(f)));
+
 /** Opens a zip and matches it to the supported mods by content, not by file name. */
 export function openMod(zip: Uint8Array): LoadedMod {
   const all = unzip(zip);
@@ -43,10 +41,7 @@ export function openMod(zip: Uint8Array): LoadedMod {
     const files = new ModFiles(
       new Map([...all].filter(([n]) => n.startsWith(root)).map(([n, d]) => [n.slice(root.length), d])),
     );
-    // related mods share the model path, so the painted files have to match too
-    const config = MODS.find((m) =>
-      [`${m.vehicle}.i3d`, `${m.vehicle}.xml`, m.icon, ...Object.keys(m.paint), ...m.logos].every((f) => files.has(f)),
-    );
+    const config = findConfig(files);
     if (!config) continue;
     if (fromUtf8(files.get("modDesc.xml")).split("<storeItem>").length > 2) throw new ModError("already-repainted");
     return { config, files };
@@ -91,7 +86,7 @@ export function buildMod(mod: LoadedMod, colors: PaintColor[], onProgress?: (don
       const lead = f.startsWith("textures/") ? "/" : '"';
       text = swap(text, `${lead}${name}"`, `${lead}${tag(name, c.slug)}"`);
     }
-    files.set(tag(`${base}.i3d`, c.slug), toBytes(text));
+    files.set(tag(`${base}.i3d`, c.slug), encodeText(text));
 
     const xml = swap(vehicleText, `${base}.i3d`, tag(`${base}.i3d`, c.slug));
     const cut = xml.indexOf("</name>");

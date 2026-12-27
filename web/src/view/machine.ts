@@ -1,9 +1,10 @@
 import * as THREE from "three";
-import type { RGB } from "../core/config";
-import { decodePng, type Pixels } from "../core/image";
-import type { LoadedMod } from "../core/mod";
-import { type Material as ModMaterial, type Matrix, readModel, readTexture } from "../core/model";
-import { splitPaint } from "../core/paint";
+import type { ModConfig, RGB } from "../core/config";
+import type { Files } from "../core/files";
+import { decodePng, isSticker, type Pixels } from "../core/image";
+import { bendTracks as bendModel, bounds, isMirrored, type Material as ModMaterial, type Matrix, readModel, tryTexture } from "../core/model";
+import { type PaintLayers, splitPaint } from "../core/paint";
+import { type PaintPlan, type Region, splitRegions } from "../core/pick";
 
 /** Shared by every material of one machine, so a new color is one assignment. */
 export interface Coat {
@@ -16,6 +17,8 @@ export interface Coat {
 type Shader = Parameters<THREE.Material["onBeforeCompile"]>[0];
 
 interface Part {
+  /** material id in the model file */
+  id: string;
   geometry: THREE.BufferGeometry;
   matrix: THREE.Matrix4 | null;
   source: ModMaterial;
@@ -74,8 +77,7 @@ function upload(img: Pixels, colorSpace: string): THREE.Texture {
 }
 
 /** Packs the paint share into alpha, so the graphics card can mix in any color. */
-function uploadLayers(png: Uint8Array, blue: RGB): THREE.Texture {
-  const { img, amount, rest } = splitPaint(decodePng(png), blue);
+function uploadLayers({ img, amount, rest }: PaintLayers): THREE.Texture {
   const data = new Uint8ClampedArray(img.data.length);
   for (let i = 0; i < amount.length; i++) {
     for (let c = 0; c < 3; c++) data[i * 4 + c] = rest[i * 3 + c];
@@ -86,21 +88,49 @@ function uploadLayers(png: Uint8Array, blue: RGB): THREE.Texture {
 
 const toMatrix4 = (m: Matrix) => new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
 
+export interface KitSource {
+  files: Files;
+  model: string;
+  config?: ModConfig;
+}
+
+/** What a click on a machine hit: a texel, or a plain color. */
+export interface Hit {
+  material: string;
+  texture: string | null;
+  x: number;
+  y: number;
+}
+
 /** One mod, prepared once. Every machine built from it shares its geometry and textures. */
 export class MachineKit {
   private readonly parts: Part[] = [];
   /** headlamps, taken from the mod's own light effects */
   readonly lamps: THREE.Vector3[] = [];
+  /** moves a machine without known settings onto the middle of its lane */
+  readonly offset = new THREE.Vector3();
+  private readonly files: Files;
+  private readonly side: THREE.Side;
+  private readonly pictures = new Map<string, Pixels | null>();
+  private readonly marked = new Map<string, { regions: Region[]; map: THREE.Texture }>();
+  private readonly flat = new Set<string>();
 
-  constructor(mod: LoadedMod) {
-    const { config, files } = mod;
-    const model = readModel(files, `${config.vehicle}.i3d`);
+  constructor({ files, model: path, config }: KitSource) {
+    this.files = files;
+    // some mods put two colors back to back in the same place, and only the front one counts
+    this.side = config ? THREE.DoubleSide : THREE.FrontSide;
+    const model = readModel(files, path);
+    if (!config) {
+      const [low, high] = bounds(bendModel(model));
+      this.offset.set(-(low[0] + high[0]) / 2, 0.05 - low[1], -(low[2] + high[2]) / 2);
+    }
     const textures = new Map<string, THREE.Texture | null>();
+    const stickers = new Set<string>();
     const lower = (r: Record<string, unknown>) => new Map(Object.keys(r).map((k) => [k.toLowerCase(), k]));
-    const paint = lower(config.paint);
-    const logos = new Set(config.logos.map((l) => l.toLowerCase()));
+    const paint = lower(config?.paint ?? {});
+    const logos = new Set((config?.logos ?? []).map((l) => l.toLowerCase()));
 
-    const groups = new Map<string, { m: ModMaterial; geometries: THREE.BufferGeometry[]; matrix: THREE.Matrix4 | null }>();
+    const groups = new Map<string, { id: string; m: ModMaterial; geometries: THREE.BufferGeometry[]; matrix: THREE.Matrix4 | null }>();
     model.items.forEach((item, n) => {
       const shape = model.shapes.get(item.shapeId)!;
       shape.subsets.forEach(([first, count], j) => {
@@ -112,7 +142,9 @@ export class MachineKit {
         }
         if (!m || m.glow) return;
         const g = new THREE.BufferGeometry();
-        const index = shape.triangles.subarray(first, first + count);
+        let index = shape.triangles.subarray(first, first + count);
+        // three.js flips mirrored tracks itself, the rest gets its matrix baked in
+        if (!m.track && isMirrored(item.matrix)) index = index.map((_, i) => index[i - (i % 3) + 2 - (i % 3)]);
         const pick = (src: Float64Array, size: number) => {
           const out = new Float32Array(index.length * size);
           index.forEach((v, i) => {
@@ -129,35 +161,37 @@ export class MachineKit {
         // tracks bend in their own space, so they keep their matrix; the rest is merged per material
         const key = m.track ? `${id}/${n}` : id;
         if (!m.track) g.applyMatrix4(matrix);
-        const group = groups.get(key) ?? { m, geometries: [], matrix: m.track ? matrix : null };
+        const group = groups.get(key) ?? { id, m, geometries: [], matrix: m.track ? matrix : null };
         group.geometries.push(g);
         groups.set(key, group);
       });
     });
 
-    for (const { m, geometries, matrix } of groups.values()) {
+    for (const { id, m, geometries, matrix } of groups.values()) {
       const key = m.texture?.toLowerCase() ?? "";
       const painted = paint.get(key);
       const kind = m.track ? "track" : painted ? "paint" : logos.has(key) ? "logo" : "plain";
       if (m.texture && !textures.has(key)) {
-        const img = painted ? null : readTexture(files, m.texture);
+        const img = painted ? null : tryTexture(files, m.texture);
+        if (!config && img && isSticker(img)) stickers.add(key);
         textures.set(
           key,
-          painted ? uploadLayers(files.get(painted), config.paint[painted]) : img && upload(img, THREE.SRGBColorSpace),
+          painted ? uploadLayers(splitPaint(decodePng(files.get(painted)), config!.paint[painted])) : img && upload(img, THREE.SRGBColorSpace),
         );
       }
       const map = textures.get(key) ?? null;
       const { width, height } = (map?.image ?? { width: 1, height: 1 }) as { width: number; height: number };
       this.parts.push({
+        id,
         geometry: merge(geometries),
         matrix,
         source: m,
         kind,
         map,
-        boxes: (painted ? (config.printed[painted] ?? []) : []).map(
+        boxes: (painted ? (config!.printed[painted] ?? []) : []).map(
           ([x0, y0, x1, y1]) => new THREE.Vector4(x0 / width, y0 / height, x1 / width, y1 / height),
         ),
-        late: m.blended || /ad1x1|acmat|decal/.test(m.name),
+        late: m.blended || stickers.has(key) || /ad1x1|acmat|decal/.test(m.name),
       });
     }
   }
@@ -167,17 +201,70 @@ export class MachineKit {
       p.geometry.dispose();
       p.map?.dispose();
     }
+    for (const m of this.marked.values()) m.map.dispose();
+  }
+
+  picture(path: string): Pixels | null {
+    const key = path.toLowerCase();
+    if (!this.pictures.has(key)) this.pictures.set(key, tryTexture(this.files, path));
+    return this.pictures.get(key)!;
+  }
+
+  regions(path: string): Region[] {
+    return this.marked.get(path.toLowerCase())?.regions ?? [];
+  }
+
+  /** Marks what counts as paint. Machines built before keep their old look. */
+  setRegions(path: string, regions: Region[]) {
+    const key = path.toLowerCase();
+    this.marked.get(key)?.map.dispose();
+    this.marked.delete(key);
+    const img = this.picture(path);
+    if (img && regions.length) this.marked.set(key, { regions, map: uploadLayers(splitRegions(img, regions)) });
+  }
+
+  toggleFlat(material: string) {
+    if (!this.flat.delete(material)) this.flat.add(material);
+  }
+
+  get plan(): PaintPlan {
+    return { textures: [...this.marked].map(([path, { regions }]) => ({ path, regions })), materials: [...this.flat] };
+  }
+
+  /** Finds the solid surface under the pointer. Stickers are looked through, windows are not. */
+  hit(ray: THREE.Raycaster, group: THREE.Object3D): Hit | null {
+    let glass = Infinity;
+    for (const h of ray.intersectObject(group, true)) {
+      const part = h.object.userData.part as Part | undefined;
+      if (!part || part.source.track) continue;
+      if (part.late) {
+        glass = Math.min(glass, h.distance);
+        continue;
+      }
+      if (h.distance - glass > 0.12) return null;
+      const { texture, flat } = part.source;
+      if (flat) return { material: part.id, texture: null, x: 0, y: 0 };
+      const img = texture && this.picture(texture);
+      if (!img || !h.uv) return null;
+      const at = (v: number, size: number) => Math.min(Math.floor((v - Math.floor(v)) * size), size - 1);
+      return { material: part.id, texture, x: at(h.uv.x, img.width), y: at(h.uv.y, img.height) };
+    }
+    return null;
   }
 
   build(coat: Coat): THREE.Group {
     const group = new THREE.Group();
     for (const p of this.parts) {
+      const marked = p.source.blended ? undefined : this.marked.get(p.source.texture?.toLowerCase() ?? "");
+      const map = marked?.map ?? p.map;
+      const flat = this.flat.has(p.id);
       const material = new THREE.MeshStandardMaterial({
-        map: p.map,
+        map,
         color: new THREE.Color().setRGB(p.source.color[0], p.source.color[1], p.source.color[2], THREE.SRGBColorSpace),
-        roughness: p.kind === "paint" ? 0.45 : 0.75,
+        roughness: p.kind === "paint" || marked || flat ? 0.45 : 0.75,
         metalness: 0,
-        side: THREE.DoubleSide,
+        side: this.side,
+        shadowSide: THREE.DoubleSide,
         transparent: p.late,
         depthWrite: !p.late,
       });
@@ -188,8 +275,8 @@ export class MachineKit {
       }
       const track = p.source.track;
       // the tracks use the painted texture too, but only its unpainted metal
-      const layered = p.map?.colorSpace === THREE.NoColorSpace;
-      material.customProgramCacheKey = () => `${p.kind}/${layered}/${p.boxes.length}`;
+      const layered = map?.colorSpace === THREE.NoColorSpace;
+      material.customProgramCacheKey = () => `${p.kind}/${layered}/${p.boxes.length}/${flat}`;
       material.onBeforeCompile = (shader) => {
         shader.uniforms.uPaint = coat.uPaint;
         shader.uniforms.uLettering = coat.uLettering;
@@ -211,6 +298,8 @@ export class MachineKit {
             }` : ""}
             diffuseColor.rgb *= toLinear(mixed);`,
           );
+        } else if (flat) {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", "diffuseColor.rgb = toLinear(uPaint);");
         } else if (p.kind === "logo") {
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <map_fragment>",
@@ -219,6 +308,7 @@ export class MachineKit {
         }
       };
       const mesh = new THREE.Mesh(p.geometry, material);
+      mesh.userData.part = p;
       if (p.matrix) {
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(p.matrix);

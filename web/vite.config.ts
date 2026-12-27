@@ -26,7 +26,10 @@ function singleFile(): Plugin {
         delete bundle[name];
       }
       const licenses = SHIPPED.map((p) => `${p}\n\n${readFileSync(`node_modules/${p}/LICENSE`, "utf8").trim()}`).join("\n\n\n");
+      const icon = readFileSync("src/icon.svg");
+      this.emitFile({ type: "asset", fileName: "icon.svg", source: icon });
       html = html
+        .replace('href="data:,"', `href="data:image/svg+xml;base64,${icon.toString("base64")}"`)
         .replace('<meta charset="utf-8" />', (m) => `${m}\n    <meta http-equiv="Content-Security-Policy" content="${POLICY}" />`)
         .replace("</body>", () => `  <script type="text/plain" id="licenses">\n${licenses}\n</script>\n  </body>`);
       page.source = html;

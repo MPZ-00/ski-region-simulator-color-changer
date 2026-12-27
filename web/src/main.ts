@@ -1,18 +1,19 @@
 import "./style.css";
-import { type ColorInput, describe, type PaintColor, parseColors } from "./core/colors";
+import { type ColorInput, describe, type Hue, type PaintColor, parseColors } from "./core/colors";
 import { COLORS, type RGB } from "./core/config";
 import { ModError } from "./core/errors";
 import { findConfig, type LoadedMod, openMod } from "./core/mod";
 import { type Machine, openPack, type Pack } from "./core/pack";
 import { findRegion, removePatch } from "./core/pick";
-import { en } from "./i18n/en";
+import { LANGUAGES, pickLanguage } from "./i18n";
 import { MachineKit } from "./view/machine";
 import { type Daytime, Slope } from "./view/slope";
 import type { Job, Report } from "./worker";
 import BuildWorker from "./worker?worker&inline";
 
 const MAX_COLORS = 12;
-const text = en;
+const language = pickLanguage(location.hash, navigator.languages);
+const text = LANGUAGES[language].texts;
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const lanes = $(".lanes");
@@ -46,6 +47,22 @@ for (const node of document.querySelectorAll<HTMLElement>("[data-text]")) {
   node.textContent = (text as unknown as Record<string, string>)[node.dataset.text!];
 }
 
+document.documentElement.lang = language;
+document.title = text.page;
+if (language === "de") $<HTMLAnchorElement>("[data-text=legal]").href += "#de";
+$(".languages").append(
+  ...Object.entries(LANGUAGES).map(([code, { name }]) => {
+    const a = make("a", { href: `#${code}`, textContent: name });
+    a.lang = code;
+    if (code === language) a.setAttribute("aria-current", "true");
+    return a;
+  }),
+);
+addEventListener("hashchange", () => {
+  // the switch only shows before a mod is open, so nothing gets lost
+  if (document.body.dataset.state === "empty") location.reload();
+});
+
 let slope: Slope;
 try {
   slope = new Slope($<HTMLCanvasElement>("canvas"));
@@ -54,7 +71,13 @@ try {
   throw e;
 }
 
-const fromList = (name: string): ColorInput => ({ name: name[0].toUpperCase() + name.slice(1), paint: `#${COLORS[name]}` });
+/** Built-in colors keep their plain name, whatever their exact shade. */
+function nameOf(paint: string): string {
+  const [{ color }] = parseColors([{ name: "x", paint }]);
+  const known = Object.keys(COLORS).find((c) => `#${COLORS[c]}`.toUpperCase() === hex(color));
+  return known ? text.colorName("", known as Hue) : text.colorName(...describe(color));
+}
+const fromList = (name: string): ColorInput => ({ name: nameOf(`#${COLORS[name]}`), paint: `#${COLORS[name]}` });
 // one machine to start with, in a color that stands out from the usual red, white and grey
 const inputs: ColorInput[] = [fromList("yellow")];
 /** the last fleet without mistakes, which is what the machines show */
@@ -183,8 +206,7 @@ function freeName(wanted: string, self?: ColorInput): string {
 
 function rename(input: ColorInput) {
   if (typed.has(input) || !isCode(input.paint)) return;
-  const [{ color }] = parseColors([{ name: "x", paint: input.paint }]);
-  input.name = freeName(text.colorName(...describe(color)), input);
+  input.name = freeName(nameOf(input.paint!), input);
   lanes.children[inputs.indexOf(input)].querySelector<HTMLInputElement>(".name")!.value = input.name;
 }
 
@@ -237,7 +259,7 @@ function build() {
 
 $(".add").addEventListener("click", () => {
   const used = new Set(inputs.map((c) => c.name.trim().toLowerCase()));
-  const free = Object.keys(COLORS).find((c) => !used.has(c));
+  const free = Object.keys(COLORS).find((c) => !used.has(fromList(c).name.toLowerCase()));
   inputs.push(free ? fromList(free) : { name: freeName(text.colorName("", "grey")), paint: "#7A8088" });
   const from = shown;
   build();
@@ -514,7 +536,7 @@ $(".make").addEventListener("click", () => {
     } else if (r.type === "zip") {
       const url = URL.createObjectURL(new Blob([r.data], { type: "application/zip" }));
       links.push(url);
-      $(".files").append(make("a", { className: "line", href: url, download: r.name, textContent: text.save(r.name, r.data.length) }));
+      $(".files").append(make("a", { className: "line", href: url, download: r.name, textContent: text.save(r.name, (r.data.length / 1e6).toFixed(0)) }));
     } else if (r.type === "error") fail(r.code);
     else {
       worker.terminate();

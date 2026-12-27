@@ -1,10 +1,9 @@
 import type { Hue, Shade } from "../core/colors";
 import type { ErrorCode } from "../core/errors";
 
-const size = (bytes: number) => `${(bytes / 1e6).toFixed(0)} MB`;
-
 export const en = {
   title: "Snowcat colors",
+  page: "Snowcat colors for Ski Region Simulator",
   intro1: "Give the snowcats in Ski Region Simulator new colors.",
   intro2: "Each color becomes its own mod. Your original stays as it is.",
   stepOpen: "Open mod",
@@ -44,13 +43,13 @@ export const en = {
   make: (files: number) => (files === 1 ? "Make the mod" : `Make ${files} mods`),
   saveAll: (files: number) => `Save all ${files} files`,
   back: "Change colors",
-  done: (files: number) => (files === 1 ? "Your mod is ready" : "Your mods are ready"),
+  done: (files: number): string => (files === 1 ? "Your mod is ready" : "Your mods are ready"),
   install: (files: number) =>
     `Put the ${files === 1 ? "file" : "files"} into the game's mods folder, next to the original. ${files === 1 ? "The new color is" : "The new colors are"} in the shop then. Back up your savegame first.`,
   colorName: (shade: Shade, hue: Hue) => (shade ? `${shade[0].toUpperCase()}${shade.slice(1)} ${hue}` : `${hue[0].toUpperCase()}${hue.slice(1)}`),
   count: (colors: number) => `${colors} ${colors === 1 ? "color" : "colors"}`,
   working: (color: string, done: number, total: number) => `Painting ${color}, ${done + 1} of ${total}`,
-  save: (file: string, bytes: number) => `Save ${file} (${size(bytes)})`,
+  save: (file: string, size: string) => `Save ${file} (${size} MB)`,
   noWebgl: "Your browser can't show 3D here. Turn on hardware acceleration or try another browser.",
   errors: {
     "not-a-zip": "This is not a zip file, or it is damaged.",

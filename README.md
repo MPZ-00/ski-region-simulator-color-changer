@@ -10,7 +10,7 @@ There are two ways to use it: a page in your browser, or a Python script. You ne
 This is new and has not been tried on many setups. Back up your savegame first. If a mod does not load or looks wrong, please [open an issue](https://github.com/MPZ-00/ski-region-simulator-color-changer/issues) and name the mod and the color.
 
 ## In the browser
-Open [snowcat.mpz-00.me](https://snowcat.mpz-00.me/), drop your mod zips on the snow, pick your colors and save the finished zips. Your files never leave your computer. The page has a link to download it as one file, which works offline.
+Open [snowcat.mpz-00.me](https://snowcat.mpz-00.me/), drop your mod zips on the snow, pick your colors and save the finished zips. Your files never leave your computer. The page has a link to download it as one file, which works offline. It speaks English, German, Polish, French and Italian.
 
 To build it yourself, install [Node.js](https://nodejs.org) 22 or newer, then:
 

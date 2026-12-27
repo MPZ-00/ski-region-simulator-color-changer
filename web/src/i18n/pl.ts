@@ -1,0 +1,76 @@
+import type { Texts } from "./en";
+
+const rules = new Intl.PluralRules("pl");
+/** Polish counts 1, 2 to 4 and 5 or more differently. */
+const plural = (n: number, one: string, few: string, many: string) => ({ one, few })[rules.select(n) as "one" | "few"] ?? many;
+
+export const pl: Texts = {
+  title: "Kolorowe ratraki",
+  page: "Kolorowe ratraki do Ski Region Simulator",
+  intro1: "Nadaj ratrakom w Ski Region Simulator nowe kolory.",
+  intro2: "Każdy kolor to osobny mod. Oryginał pozostaje bez zmian.",
+  stepOpen: "Otwórz mod",
+  stepMark: "Zaznacz lakier",
+  stepColor: "Wybierz kolory",
+  stepSave: "Zapisz",
+  drop: "Upuść oryginalne pliki zip modów na śnieg",
+  choose: "Wybierz pliki",
+  works: "PistenBully 600 Polar i 400, Formatic 350 oraz nowy Leitwolf są już przygotowane. W innych maszynach lakier zaznaczasz kliknięciem.",
+  local: "Twoje pliki zostają na twoim komputerze.",
+  offline: "Pobierz tę stronę, by używać jej offline",
+  source: "Kod źródłowy",
+  legal: "Nota prawna i prywatność (po angielsku)",
+  loading: "Rozpakowywanie",
+  which: "Która maszyna?",
+  whichHint: (machines) => `Liczba maszyn w tym modzie: ${machines}. Wybierz tę, którą chcesz pomalować.`,
+  click: "Co ma zmienić kolor?",
+  clickHint: "Kliknij część maszyny, aby ją zaznaczyć.",
+  marked: "Różowy to tylko zaznaczenie, właściwy kolor wybierzesz za chwilę. Kliknij kolejne części albo różową, aby ją odznaczyć.",
+  markedReady: "Lakier jest już zaznaczony na różowo, właściwy kolor wybierzesz za chwilę. Kliknij kolejne części albo różową, aby ją odznaczyć.",
+  notPaint: "Tej części nie da się pomalować. Spróbuj innej.",
+  turnHint: "Przeciągnij, aby zobaczyć inne strony.",
+  colorHint: "Zaznaczone części mają teraz ten kolor. Kliknij kolorowe pole, aby go zmienić.",
+  colorHintReady: "Oto twoja maszyna w nowym kolorze. Kliknij kolorowe pole, aby go zmienić.",
+  moreHint: "Chcesz kilka kolorów? Dodaj kolejne, a każdy będzie osobnym plikiem moda.",
+  otherMachine: "Inna maszyna",
+  next: "Dalej: wybierz kolor",
+  changePaint: "Zmień malowane części",
+  name: "Nazwa w sklepie",
+  paint: "Lakier",
+  lettering: "Napisy",
+  auto: "auto",
+  remove: "Usuń",
+  add: "Dodaj kolor",
+  day: "Dzień",
+  dusk: "Zmierzch",
+  make: (files) => (files === 1 ? "Utwórz mod" : `Utwórz ${files} ${plural(files, "mod", "mody", "modów")}`),
+  saveAll: (files) => `Zapisz wszystkie pliki (${files})`,
+  back: "Zmień kolory",
+  done: (files) => (files === 1 ? "Twój mod jest gotowy" : "Twoje mody są gotowe"),
+  install: (files) =>
+    `Umieść ${files === 1 ? "plik" : "pliki"} w folderze modów gry, obok oryginału. ${files === 1 ? "Nowy kolor pojawi" : "Nowe kolory pojawią"} się w sklepie. Najpierw zrób kopię zapisu gry.`,
+  colorName: (shade, hue) => {
+    const hues = { red: "czerwony", orange: "pomarańczowy", brown: "brązowy", yellow: "żółty", green: "zielony", turquoise: "turkusowy", blue: "niebieski", purple: "fioletowy", pink: "różowy", grey: "szary", black: "czarny", white: "biały" };
+    const name = `${shade === "dark" ? "ciemno" : shade === "light" ? "jasno" : ""}${hues[hue]}`;
+    return name[0].toUpperCase() + name.slice(1);
+  },
+  count: (colors) => `${colors} ${plural(colors, "kolor", "kolory", "kolorów")}`,
+  working: (color, done, total) => `Malowanie: ${color}, ${done + 1} z ${total}`,
+  save: (file, size) => `Zapisz ${file} (${size} MB)`,
+  noWebgl: "Twoja przeglądarka nie może tu wyświetlić grafiki 3D. Włącz akcelerację sprzętową lub użyj innej przeglądarki.",
+  errors: {
+    "not-a-zip": "To nie jest plik zip albo jest uszkodzony.",
+    "too-large": "Po rozpakowaniu ten plik jest większy, niż powinien być mod.",
+    "not-a-mod": "W tym pliku zip nie ma moda. Jeśli zawiera inne pliki zip, najpierw go rozpakuj.",
+    "unsupported-mod": "W tym modzie nie znaleziono żadnej maszyny.",
+    "one-pack": "Otwórz ten mod osobno, po jednym naraz.",
+    "already-repainted": "Ten mod jest już przemalowany. Użyj oryginalnego pliku zip.",
+    "bad-model": "Coś w tym modzie jest uszkodzone lub zostało zmienione.",
+    "bad-texture": "Nie można odczytać jednego z obrazów w tym modzie.",
+    "bad-color": "Podaj kod koloru, na przykład #C8102E.",
+    "bad-name": "Użyj liter, cyfr i spacji, w tym co najmniej jednej litery łacińskiej.",
+    "duplicate-color": "Inny kolor ma już tę nazwę.",
+    "no-colors": "Najpierw dodaj kolor.",
+    unknown: "Coś poszło nie tak. Spróbuj ponownie.",
+  },
+};

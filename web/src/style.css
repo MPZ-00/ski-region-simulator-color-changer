@@ -120,6 +120,7 @@ footer button { pointer-events: auto; }
 body:not([data-pack]) .change { display: none; }
 .links { display: flex; flex-wrap: wrap; gap: 6px 24px; }
 .links a { color: inherit; text-underline-offset: 4px; }
+.languages [aria-current] { font-weight: 800; text-decoration: none; }
 [data-local] .offline { display: none; }
 .loading { position: fixed; left: 40px; bottom: 40px; }
 
@@ -164,5 +165,6 @@ body:not([data-pack]) .change { display: none; }
   .loading { left: 20px; bottom: 20px; }
   .working { left: 20px; right: 20px; bottom: 20px; }
   .done { left: 20px; right: 20px; bottom: 20px; width: auto; }
+  .done h2 { font-size: min(72px, 9vh); }
   .problems { left: 20px; max-width: calc(100vw - 40px); }
 }

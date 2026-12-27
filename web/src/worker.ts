@@ -20,16 +20,12 @@ export type Report =
 const send = (r: Report, move: Transferable[] = []) => postMessage(r, { transfer: move });
 
 addEventListener("message", ({ data: { zips, pack, colors } }: MessageEvent<Job>) => {
+  const save = (name: string, data: Uint8Array<ArrayBuffer>) => send({ type: "zip", name, data }, [data.buffer]);
   try {
     zips.forEach((zip, mod) => {
-      const opened = openMod(zip);
-      const data = buildMod(opened, colors, (color) => send({ type: "progress", mod, color })) as Uint8Array<ArrayBuffer>;
-      send({ type: "zip", name: `${opened.config.name}.zip`, data }, [data.buffer]);
+      buildMod(openMod(zip), colors, save, (color) => send({ type: "progress", mod, color }));
     });
-    if (pack) {
-      const data = buildPack(openPack(pack.zip), pack.xml, pack.plan, colors, (color) => send({ type: "progress", mod: 0, color }));
-      send({ type: "zip", name: pack.name, data }, [data.buffer]);
-    }
+    if (pack) buildPack(openPack(pack.zip), pack.xml, pack.plan, colors, pack.name, save, (color) => send({ type: "progress", mod: 0, color }));
     send({ type: "done" });
   } catch (e) {
     const known = e instanceof ModError;

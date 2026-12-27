@@ -9,7 +9,6 @@ export type ErrorCode =
   | "bad-color"
   | "bad-name"
   | "duplicate-color"
-  | "color-exists"
   | "no-colors";
 
 /** Carries a code instead of a sentence, so the page can show it in any language. */

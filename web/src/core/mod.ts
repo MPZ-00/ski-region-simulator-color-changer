@@ -5,6 +5,7 @@ import { ModError } from "./errors";
 import { type Files, ModFiles, unzip } from "./files";
 import { decodePng, encodeDxt1, encodePng, type Pixels, shrink } from "./image";
 import { decodeText, encodeText, readModel, readTexture } from "./model";
+import { titled, zipName } from "./names";
 import { applyPaint, refill, splitPaint } from "./paint";
 import { render } from "./render";
 
@@ -43,37 +44,46 @@ export function openMod(zip: Uint8Array): LoadedMod {
     );
     const config = findConfig(files);
     if (!config) continue;
-    if (fromUtf8(files.get("modDesc.xml")).split("<storeItem>").length > 2) throw new ModError("already-repainted");
+    const desc = fromUtf8(files.get("modDesc.xml"));
+    if (desc.split("<storeItem>").length > 2 || !desc.toLowerCase().includes(`${config.vehicle}.xml`.toLowerCase())) {
+      throw new ModError("already-repainted");
+    }
     return { config, files };
   }
   throw new ModError("unsupported-mod");
 }
 
+const ENTRY = /[ \t]*<storeItem>[\s\S]*?<\/storeItem>\r?\n/;
+
 function shopEntry(desc: string, config: ModConfig, { label, slug }: PaintColor): string {
-  const entry = /[ \t]*<storeItem>[\s\S]*?<\/storeItem>\r?\n/.exec(desc)?.[0];
+  const entry = ENTRY.exec(desc)?.[0];
   if (!entry) throw new ModError("bad-model", "no shop entry");
   const named = entry.replaceAll("</name>", ` - ${label}</name>`);
   return swap(swap(named, config.icon, tag(config.icon, slug)), `${config.vehicle}.xml`, tag(`${config.vehicle}.xml`, slug));
 }
 
-/** Adds one shop item per color and returns the finished zip. */
-export function buildMod(mod: LoadedMod, colors: PaintColor[], onProgress?: (done: number, total: number) => void): Uint8Array {
+/** Makes one mod per color. They work next to each other and next to the original. */
+export function buildMod(
+  mod: LoadedMod,
+  colors: PaintColor[],
+  save: (name: string, zip: Uint8Array<ArrayBuffer>) => void,
+  onProgress?: (done: number) => void,
+) {
   if (!colors.length) throw new ModError("no-colors");
   const { config } = mod;
-  const files = mod.files.clone();
   const base = config.vehicle;
-  const modelText = decodeText(files.get(`${base}.i3d`));
-  const vehicleText = fromUtf8(files.get(`${base}.xml`));
-  const desc = fromUtf8(files.get("modDesc.xml"));
+  const modelText = decodeText(mod.files.get(`${base}.i3d`));
+  const vehicleText = fromUtf8(mod.files.get(`${base}.xml`));
+  const desc = fromUtf8(mod.files.get("modDesc.xml"));
 
-  const layers = new Map(Object.entries(config.paint).map(([f, blue]) => [f, splitPaint(decodePng(files.get(f)), blue)]));
-  const logos = new Map(config.logos.map((f) => [f, decodePng(files.get(f))]));
-  const model = readModel(files, `${base}.i3d`);
+  const layers = new Map(Object.entries(config.paint).map(([f, blue]) => [f, splitPaint(decodePng(mod.files.get(f)), blue)]));
+  const logos = new Map(config.logos.map((f) => [f, decodePng(mod.files.get(f))]));
+  const model = readModel(mod.files, `${base}.i3d`);
   const textures = new Map<string, Pixels | null>();
-  let entries = "";
 
   colors.forEach((c, n) => {
-    onProgress?.(n, colors.length);
+    onProgress?.(n);
+    const files = mod.files.clone();
     const painted = new Map<string, Pixels>();
     for (const [f, l] of layers) painted.set(f.toLowerCase(), applyPaint(l, c.color, c.lettering, config.printed[f] ?? []));
     for (const [f, img] of logos) painted.set(f.toLowerCase(), refill(img, c.lettering));
@@ -97,21 +107,19 @@ export function buildMod(mod: LoadedMod, colors: PaintColor[], onProgress?: (don
     const texture = (path: string) => {
       const own = painted.get(path.toLowerCase());
       if (own) return own;
-      if (!textures.has(path)) textures.set(path, readTexture(files, path));
+      if (!textures.has(path)) textures.set(path, readTexture(mod.files, path));
       return textures.get(path)!;
     };
     files.set(tag(config.icon, c.slug), encodeDxt1(shrink(render(model, texture, config.camera, 1024), 4)));
-    entries += shopEntry(desc, config, c);
-  });
+    const shop = shopEntry(desc, config, c);
+    files.set("modDesc.xml", toUtf8(titled(desc.replace(ENTRY, () => shop), c.label)));
 
-  const at = desc.indexOf("\n", desc.indexOf("</storeItem>")) + 1;
-  files.set("modDesc.xml", toUtf8(desc.slice(0, at) + entries + desc.slice(at)));
-  const out: Zippable = {};
-  for (const name of [...files.entries.keys()].sort()) {
-    // painted textures are compressed already
-    out[name] = [files.entries.get(name)!, { level: name.endsWith(".png") ? 0 : 6 }];
-  }
-  const zip = zipSync(out);
-  onProgress?.(colors.length, colors.length);
-  return zip;
+    const out: Zippable = {};
+    for (const name of [...files.entries.keys()].sort()) {
+      // painted textures are compressed already
+      out[name] = [files.entries.get(name)!, { level: name.endsWith(".png") ? 0 : 6 }];
+    }
+    save(zipName(config.name, c.slug), zipSync(out) as Uint8Array<ArrayBuffer>);
+  });
+  onProgress?.(colors.length);
 }

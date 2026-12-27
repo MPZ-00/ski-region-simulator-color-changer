@@ -5,6 +5,7 @@ import { ModError } from "./errors";
 import { resolvePath } from "./files";
 import { encodeDxt1, encodePng, isSticker, type Pixels, shrink } from "./image";
 import { bendTracks, decodeText, encodeText, fitCamera, readModel, readTexture, tryTexture } from "./model";
+import { titled, zipName } from "./names";
 import { applyPaint } from "./paint";
 import { type PaintPlan, splitRegions } from "./pick";
 import { render } from "./render";
@@ -22,7 +23,7 @@ export interface Pack {
   machines: Machine[];
 }
 
-// marks files this tool made, so a finished zip can be dropped again for another machine
+// marks files this tool made, so a finished zip is not taken for an original
 const MARK = "_paint_";
 const OURS = new RegExp(`${MARK}[a-z0-9]+\\.xml$`, "i");
 
@@ -69,8 +70,12 @@ export function openPack(zip: Uint8Array): Pack {
   if (!files.has("modDesc.xml")) throw new ModError("not-a-mod");
   const machines: Machine[] = [];
   const seen = new Set<string>();
+  let ours = false;
   for (const item of shopItems(readText(files.get("modDesc.xml")).text)) {
-    if (OURS.test(item.xml)) continue;
+    if (OURS.test(item.xml)) {
+      ours = true;
+      continue;
+    }
     try {
       const xml = resolvePath("", item.xml);
       if (seen.has(xml.toLowerCase()) || !files.has(xml)) continue;
@@ -83,7 +88,7 @@ export function openPack(zip: Uint8Array): Pack {
       if (!(e instanceof ModError)) throw e;
     }
   }
-  if (!machines.length) throw new ModError("unsupported-mod");
+  if (!machines.length) throw new ModError(ours ? "already-repainted" : "unsupported-mod");
   // packs reuse shop names for variants, and only the file name tells those apart
   const names = machines.map((m) => m.name);
   for (const m of machines) {
@@ -125,25 +130,88 @@ function paintModel(text: string, dir: string, textures: Map<string, string>, ma
     });
 }
 
-/** Adds one shop item per color for the chosen machine. Everything else in the pack stays as it is. */
+const stem = (path: string) => path.split("/").at(-1)!.replace(/\.[^.]*$/, "").toLowerCase();
+const isText = (path: string) => /\.(xml|i3d|lua|luc)$/i.test(path);
+
+/**
+ * Files that only the other machines of a pack use. A file stays if anything that is left mentions its name,
+ * and also if nothing ever mentioned it, because scripts may build names on their own.
+ */
+function unused(files: Archive, items: { xml: string; icon: string }[], keep: string[]): string[] {
+  const at = (dir: string, name: string) => {
+    try {
+      const path = resolvePath(dir, name).toLowerCase();
+      const dot = path.lastIndexOf(".");
+      return [path, ...[".png", ".dds", ".tex"].map((e) => path.slice(0, dot) + e)].filter((f) => files.has(f));
+    } catch {
+      return [];
+    }
+  };
+  const suspects = new Set<string>();
+  const assets = new Set<string>();
+  for (const item of items) {
+    at("", item.icon).forEach((f) => assets.add(f));
+    for (const xml of at("", item.xml)) {
+      suspects.add(xml);
+      at("", modelIn(readText(files.get(xml)).text)).forEach((f) => suspects.add(f));
+    }
+  }
+  const texts = keep.map((t) => t.toLowerCase());
+  const scripts: string[] = [];
+  const read = (path: string) => (/\.lua?c?$/.test(path) ? scripts : texts).push(new TextDecoder("latin1").decode(files.get(path)).toLowerCase());
+  for (const f of files.names()) {
+    const path = f.toLowerCase();
+    if (isText(path) && path !== "moddesc.xml" && !suspects.has(path)) read(path);
+  }
+  const mentioned = (path: string) => texts.some((t) => t.includes(`${stem(path)}.`)) || scripts.some((t) => t.includes(stem(path)));
+  for (let again = true; again; ) {
+    again = false;
+    for (const f of suspects) {
+      if (!mentioned(f)) continue;
+      suspects.delete(f);
+      read(f);
+      again = true;
+    }
+  }
+  for (const f of suspects) {
+    if (!f.endsWith(".i3d")) continue;
+    const dir = f.split("/").slice(0, -1).join("/");
+    for (const [t] of new TextDecoder("latin1").decode(files.get(f)).split("</Files>")[0].matchAll(/<File\b[^>]*>/g)) {
+      at(dir, attr(t, "filename") ?? "").forEach((a) => isText(a) || assets.add(a));
+    }
+  }
+  return [...suspects, ...[...assets].filter((f) => !mentioned(f))];
+}
+
+/** A second copy of a script that adds a shop category would add that category twice. */
+const withoutShopScripts = (desc: string, files: Archive) =>
+  desc.replace(/[ \t]*<sourceFile\b[^>]*>(?:\r?\n)?/g, (t) => {
+    const path = attr(t, "filename") ?? "";
+    if (!files.has(path)) return t;
+    const code = new TextDecoder("latin1").decode(files.get(path));
+    return code.includes("addModEventListener") && code.includes("g_shopScreen.sectionList") ? "" : t;
+  });
+
+/** Makes one mod per color with just the chosen machine. They work next to each other and next to the original. */
 export function buildPack(
   { files, machines }: Pack,
   xmlPath: string,
   plan: PaintPlan,
   colors: PaintColor[],
-  onProgress?: (done: number, total: number) => void,
-): Uint8Array<ArrayBuffer> {
+  zip: string,
+  save: (name: string, zip: Uint8Array<ArrayBuffer>) => void,
+  onProgress?: (done: number) => void,
+) {
   if (!colors.length) throw new ModError("no-colors");
   const machine = machines.find((m) => m.xml === xmlPath);
   if (!machine || !(plan.textures.length + plan.materials.length)) throw new ModError("bad-model", "nothing to paint");
-  // textures are shared between machines, so their copies carry the machine's name too
   const own = machine.xml.split("/").at(-1)!.replace(/\.xml$/i, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const added = new Map<string, Uint8Array>();
   const desc = readText(files.get("modDesc.xml"));
   const vehicle = readText(files.get(machine.xml));
   const modelText = decodeText(files.get(machine.model));
   const dir = machine.model.split("/").slice(0, -1).join("/");
-  const item = shopItems(desc.text).find((i) => i.xml && resolvePath("", i.xml).toLowerCase() === machine.xml.toLowerCase())!;
+  const items = shopItems(desc.text);
+  const item = items.find((i) => i.xml && resolvePath("", i.xml).toLowerCase() === machine.xml.toLowerCase())!;
   const entry = desc.text.slice(item.start, item.end);
 
   const layers = plan.textures.map(({ path, regions }) => {
@@ -155,12 +223,12 @@ export function buildPack(
   const camera = fitCamera(model, /groom|fr(ae|ä|ai)s|tiller/i.test(machine.model + machine.name) ? 150 : 60);
   const originals = new Map<string, Pixels | null>();
   const icon = item.icon ? tag(resolvePath("", item.icon), "", ".dds") : "";
-  let entries = "";
+  let drop: string[] | null = null;
 
   colors.forEach((c, n) => {
-    onProgress?.(n, colors.length);
+    onProgress?.(n);
+    const added = new Map<string, Uint8Array>();
     const xmlOut = tag(machine.xml, c.slug);
-    if (files.has(xmlOut)) throw new ModError("color-exists", c.label);
     const painted = new Map<string, Pixels>();
     const names = new Map<string, string>();
     for (const { path, layers: l } of layers) {
@@ -172,7 +240,8 @@ export function buildPack(
     }
     const plainColors = new Set(plan.materials);
     const modelOut = tag(machine.model, c.slug);
-    added.set(modelOut, encodeText(paintModel(modelText, dir, names, plainColors, c.color)));
+    const painting = paintModel(modelText, dir, names, plainColors, c.color);
+    added.set(modelOut, encodeText(painting));
 
     const slashes = new RegExp(anySlash(machine.model), "gi");
     let xml = vehicle.text.replace(slashes, () => modelOut);
@@ -206,11 +275,13 @@ export function buildPack(
       );
       added.set(iconOut, encodeDxt1(shrink(render({ ...model, materials }, texture, camera, 1024, true), 4)));
     }
-    entries += `\r\n\t\t${shop}`;
+    // from the last item to the first, so the positions stay right
+    let text = desc.text;
+    for (const i of [...items].reverse()) text = text.slice(0, i.start) + (i === item ? shop : "") + text.slice(i.end);
+    text = titled(withoutShopScripts(text, files), c.label);
+    added.set("modDesc.xml", desc.save(text));
+    drop ??= unused(files, items, [text, xml, painting]);
+    save(zipName(zip, machines.length > 1 ? machine.xml.split("/").at(-1)!.replace(/\.xml$/i, "") : "", c.slug), files.append(added, drop));
   });
-
-  added.set("modDesc.xml", desc.save(desc.text.slice(0, item.end) + entries + desc.text.slice(item.end)));
-  const zip = files.append(added);
-  onProgress?.(colors.length, colors.length);
-  return zip;
+  onProgress?.(colors.length);
 }

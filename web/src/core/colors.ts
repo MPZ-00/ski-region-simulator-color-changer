@@ -37,6 +37,26 @@ export function letteringFor(color: RGB): RGB {
   return (lum + 0.05) / 0.055 > 0.9 / (lum + 0.05) ? DARK : LIGHT;
 }
 
+export type Hue = "red" | "orange" | "brown" | "yellow" | "green" | "turquoise" | "blue" | "purple" | "pink" | "grey" | "black" | "white";
+export type Shade = "light" | "dark" | "";
+
+/** What people would call a color, so its name can follow the color picker. */
+export function describe(color: RGB): [Shade, Hue] {
+  const [r, g, b] = color.map((v) => v / 255);
+  const [max, min] = [Math.max(r, g, b), Math.min(r, g, b)];
+  const [light, spread] = [(max + min) / 2, max - min];
+  if (light < 0.12) return ["", "black"];
+  if (light > 0.9) return ["", "white"];
+  const shade: Shade = light < 0.27 ? "dark" : light > 0.72 ? "light" : "";
+  if (spread < 0.15) return [shade, "grey"];
+  const turn = max === r ? (g - b) / spread : max === g ? (b - r) / spread + 2 : (r - g) / spread + 4;
+  const hue = (turn * 60 + 360) % 360;
+  const names: [number, Hue][] = [[14, "red"], [41, "orange"], [68, "yellow"], [165, "green"], [195, "turquoise"], [250, "blue"], [292, "purple"], [342, "pink"], [360, "red"]];
+  const name = names.find(([end]) => hue <= end)![1];
+  if (name === "orange" && light < 0.4) return [light < 0.2 ? "dark" : "", "brown"];
+  return [shade, name];
+}
+
 /** File names stay plain ASCII, whatever the color is called in the shop. */
 function toSlug(label: string): string {
   const plain: Record<string, string> = { ß: "ss", ł: "l", ø: "o", æ: "ae", œ: "oe", đ: "d" };

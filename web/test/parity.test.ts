@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,10 +26,17 @@ describe.skipIf(!present)("same result as recolor.py", () => {
 
   it.each(NAMES)("%s", (name) => {
     const start = performance.now();
-    const zip = buildMod(openMod(readFileSync(join(dir, "in", `${name}.zip`))), colors);
+    const zips = new Map<string, Uint8Array>();
+    buildMod(openMod(readFileSync(join(dir, "in", `${name}.zip`))), colors, (n, data) => zips.set(n, data));
     const seconds = (performance.now() - start) / 1000;
-    const wanted = readFileSync(join(dir, "out", `${name}.zip`));
-    if (process.env.KEEP) writeFileSync(join(process.env.KEEP, `${name}.zip`), zip);
+    expect([...zips.keys()].sort()).toEqual(readdirSync(join(dir, "out")).filter((n) => n.startsWith(name)).sort());
+    expect(zips.size).toBe(3);
+    for (const [file, zip] of zips) compare(file, zip, seconds);
+  }, 300_000);
+
+  function compare(name: string, zip: Uint8Array, seconds: number) {
+    const wanted = readFileSync(join(dir, "out", name));
+    if (process.env.KEEP) writeFileSync(join(process.env.KEEP, name), zip);
     const [ours, theirs] = [unzip(zip), unzip(wanted)];
     expect([...ours.keys()].sort()).toEqual([...theirs.keys()].sort());
 
@@ -58,5 +65,5 @@ describe.skipIf(!present)("same result as recolor.py", () => {
     console.log(`${name}: ${seconds.toFixed(1)} s, ${(zip.length / 1e6).toFixed(1)} MB (python ${(wanted.length / 1e6).toFixed(1)} MB), worst texture difference ${worst}, mean icon difference ${icons.join(" ")}`);
     expect(worst).toBeLessThanOrEqual(2);
     for (const d of icons) expect(Number(d)).toBeLessThan(6);
-  }, 300_000);
+  }
 });

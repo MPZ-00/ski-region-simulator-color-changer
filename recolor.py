@@ -5,8 +5,8 @@
 """Repaint the PistenBully 600 mods for Ski Region Simulator.
 
 Put the original mod zips into mods/, run this, then copy the zips from
-copy-to-game/ into the game's mods folder. Every color becomes its own shop
-item next to the original blue.
+copy-to-game/ into the game's mods folder. Every color becomes its own mod,
+the original stays as it is.
 """
 import argparse
 import json
@@ -31,8 +31,7 @@ EXAMPLES = """examples:
   uv run recolor.py white red
   uv run recolor.py yellow=#F0B400/#D8DCE0 "dark green=#0B3D2E"
 
-Without uv: pip install pillow numpy numba, then use python instead of uv run.
-List every color you want each time, the zips are rebuilt from scratch."""
+Without uv: pip install pillow numpy numba, then use python instead of uv run."""
 LIGHT, DARK = (235, 235, 235), (14, 14, 15)
 
 
@@ -135,6 +134,12 @@ def add_color(mod, root, previews, label, slug, color, lettering):
     return swap(entry, f"{base}.xml", tag(f"{base}.xml"))
 
 
+def titled(desc, label):
+    """Put the color into the mod's title, or the game's mod list shows the same name again and again."""
+    return re.sub(r"<title>.*?</title>", lambda t: re.sub(
+        r"\s*(?:\]\]>\s*)?</[a-z]{2}>", lambda end: f" - {label}{end[0]}", t[0]), desc, count=1, flags=re.S)
+
+
 def find_mods(folder, tmp):
     """Unpack zips (or copy folders) and match them to MODS by content, not by name."""
     found = {}
@@ -153,7 +158,7 @@ def find_mods(folder, tmp):
                         [f"{m['vehicle']}.i3d", *m["paint"], *m["logos"]])), None)
             if mod is None:
                 print(f"skipped {item.name}: this mod is not supported")
-            elif read(desc).count("<storeItem>") > 1:
+            elif read(desc).count("<storeItem>") > 1 or f"{mod['vehicle']}.xml".lower() not in read(desc).lower():
                 raise SystemExit(f"{item.name} is already repainted, put the original mod into {folder}")
             elif mod["name"] in found:
                 print(f"skipped {item.name}: same mod found twice")
@@ -163,16 +168,22 @@ def find_mods(folder, tmp):
 
 
 def build(mod, root, colors, out, previews):
-    print(f"painting {mod['name']} ...")
-    entries = [add_color(mod, root, previews, *c) for c in colors]
+    """Make one mod per color. They work next to each other and next to the original."""
     desc = read(root / "modDesc.xml")
-    at = desc.index("\n", desc.index("</storeItem>")) + 1
-    write(root / "modDesc.xml", desc[:at] + "".join(entries) + desc[at:])
+    original = set(root.rglob("*"))
+    for label, slug, *paint in colors:
+        print(f"painting {mod['name']}, {label} ...")
+        entry = add_color(mod, root, previews, label, slug, *paint)
+        shop = re.sub(r"[ \t]*<storeItem>.*?</storeItem>\r?\n", lambda _: entry, desc, count=1, flags=re.S)
+        write(root / "modDesc.xml", titled(shop, label))
 
-    with zipfile.ZipFile(out / f"{mod['name']}.zip", "w", zipfile.ZIP_DEFLATED) as z:
-        for p in sorted(root.rglob("*")):
-            if p.is_file():
-                z.write(p, p.relative_to(root).as_posix())
+        with zipfile.ZipFile(out / f"{mod['name']}_{slug}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(root.rglob("*")):
+                if p.is_file():
+                    z.write(p, p.relative_to(root).as_posix())
+        for p in set(root.rglob("*")) - original:
+            p.unlink()
+        write(root / "modDesc.xml", desc)
 
 
 def to_slug(label):

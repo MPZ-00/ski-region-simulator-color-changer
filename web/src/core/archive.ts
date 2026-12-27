@@ -3,6 +3,7 @@ import { ModError } from "./errors";
 import { checkPath, type Files, MAX_BYTES, MAX_FILES } from "./files";
 
 interface Entry {
+  path: string;
   name: Uint8Array;
   /** only the flag that says the name is UTF-8 */
   flags: number;
@@ -65,6 +66,7 @@ export class Archive implements Files {
         const key = path.toLowerCase();
         if (this.entries.has(key)) throw bad(`${name} twice`);
         this.entries.set(key, {
+          path,
           name: nameBytes,
           flags: u16(8) & 0x800,
           time: u32(12),
@@ -96,15 +98,21 @@ export class Archive implements Files {
     return data;
   }
 
+  names(): string[] {
+    return [...this.entries.values()].map((e) => e.path);
+  }
+
   /**
-   * The same zip with more files. A file that already exists is replaced.
+   * The same zip with more files and without the dropped ones. A file that already exists is replaced.
    * Headers are written new, since old ones can hold a second name or a link that was never checked.
    */
-  append(files: Map<string, Uint8Array>): Uint8Array<ArrayBuffer> {
+  append(files: Map<string, Uint8Array>, drop: Iterable<string> = []): Uint8Array<ArrayBuffer> {
     const all = new Map(this.entries);
+    for (const path of drop) all.delete(path.toLowerCase());
     for (const [name, data] of files) {
       const stored = name.endsWith(".png");
       all.set(name.toLowerCase(), {
+        path: name,
         name: new TextEncoder().encode(checkPath(name)),
         flags: 0x800,
         time: 0x210000, // 1980-01-01, the first valid date

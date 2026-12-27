@@ -1,5 +1,5 @@
 import "./style.css";
-import { type ColorInput, type PaintColor, parseColors } from "./core/colors";
+import { type ColorInput, describe, type PaintColor, parseColors } from "./core/colors";
 import { COLORS, type RGB } from "./core/config";
 import { ModError } from "./core/errors";
 import { findConfig, type LoadedMod, openMod } from "./core/mod";
@@ -166,9 +166,27 @@ function refresh() {
   $<HTMLButtonElement>(".make").disabled = !ok || !inputs.length;
   $<HTMLButtonElement>(".add").disabled = inputs.length >= MAX_COLORS;
   $(".count").textContent = text.count(inputs.length);
+  $(".make").textContent = text.make(inputs.length * (other ? 1 : mods.size));
   slope.render();
 }
 const isCode = (v: string | undefined) => /^#?[0-9a-f]{6}$/i.test(v ?? "");
+
+/** names someone typed, which must not follow the color */
+const typed = new WeakSet<ColorInput>();
+
+function freeName(wanted: string, self?: ColorInput): string {
+  const used = new Set(inputs.filter((c) => c !== self).map((c) => c.name.trim().toLowerCase()));
+  let name = wanted;
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${wanted} ${n}`;
+  return name;
+}
+
+function rename(input: ColorInput) {
+  if (typed.has(input) || !isCode(input.paint)) return;
+  const [{ color }] = parseColors([{ name: "x", paint: input.paint }]);
+  input.name = freeName(text.colorName(...describe(color)), input);
+  lanes.children[inputs.indexOf(input)].querySelector<HTMLInputElement>(".name")!.value = input.name;
+}
 
 function row(input: ColorInput, key: "paint" | "lettering", placeholder: string) {
   const label = text[key];
@@ -176,11 +194,13 @@ function row(input: ColorInput, key: "paint" | "lettering", placeholder: string)
   const field = make("input", { className: "code", value: input[key] ?? "", placeholder, ariaLabel: `${label} #RRGGBB, ${input.name}`, spellcheck: false, autocomplete: "off", maxLength: 7 });
   pick.addEventListener("input", () => {
     input[key] = field.value = pick.value.toUpperCase();
+    if (key === "paint") rename(input);
     refresh();
   });
   field.addEventListener("input", () => {
     const v = field.value.trim();
     input[key] = v || (key === "lettering" ? undefined : "");
+    if (key === "paint") rename(input);
     refresh();
   });
   return make("div", { className: "row" }, make("span", { textContent: label }), pick, field);
@@ -190,6 +210,9 @@ function lane(input: ColorInput): HTMLElement {
   const name = make("input", { className: "name", id: `name-${inputs.indexOf(input)}`, value: input.name, spellcheck: false, autocomplete: "off", maxLength: 24 });
   name.addEventListener("input", () => {
     input.name = name.value;
+    // an emptied field follows the color again
+    if (input.name.trim()) typed.add(input);
+    else typed.delete(input);
     refresh();
   });
   const remove = make("button", { type: "button", className: "line remove", textContent: text.remove });
@@ -215,9 +238,7 @@ function build() {
 $(".add").addEventListener("click", () => {
   const used = new Set(inputs.map((c) => c.name.trim().toLowerCase()));
   const free = Object.keys(COLORS).find((c) => !used.has(c));
-  let n = inputs.length + 1;
-  while (used.has(`color ${n}`)) n++;
-  inputs.push(free ? fromList(free) : { name: `Color ${n}`, paint: "#7A8088" });
+  inputs.push(free ? fromList(free) : { name: freeName(text.colorName("", "grey")), paint: "#7A8088" });
   const from = shown;
   build();
   scroller.scrollLeft = scroller.scrollWidth;
@@ -416,6 +437,18 @@ addEventListener("drop", (e) => {
 
 let links: string[] = [];
 
+function saveAll() {
+  const all = make("button", { type: "button", className: "solid", textContent: text.saveAll(links.length) });
+  all.addEventListener("click", async () => {
+    for (const a of document.querySelectorAll<HTMLAnchorElement>(".files a")) {
+      a.click();
+      // browsers skip downloads that start at the same moment
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  });
+  return all;
+}
+
 $(".make").addEventListener("click", () => {
   problems.replaceChildren();
   links.forEach((l) => URL.revokeObjectURL(l));
@@ -436,7 +469,9 @@ $(".make").addEventListener("click", () => {
   let failed = false;
 
   const finish = () => {
+    $(".ready").textContent = text.done(links.length);
     $(".install").textContent = text.install(links.length);
+    if (links.length > 1) $(".files").prepend(saveAll());
     setState("done");
     draw();
     $(".done").focus();
@@ -478,7 +513,7 @@ $(".make").addEventListener("click", () => {
     } else if (r.type === "zip") {
       const url = URL.createObjectURL(new Blob([r.data], { type: "application/zip" }));
       links.push(url);
-      $(".files").append(make("a", { className: "solid", href: url, download: r.name, textContent: text.save(r.name, r.data.length) }));
+      $(".files").append(make("a", { className: "line", href: url, download: r.name, textContent: text.save(r.name, r.data.length) }));
     } else if (r.type === "error") fail(r.code);
     else {
       worker.terminate();

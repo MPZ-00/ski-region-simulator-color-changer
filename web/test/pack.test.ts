@@ -1,10 +1,11 @@
 import { zipSync, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { Archive } from "../src/core/archive";
-import { parseColors } from "../src/core/colors";
+import { describe as describeColor, parseColors } from "../src/core/colors";
 import { ModError } from "../src/core/errors";
 import { decodeDds, decodePng, encodePng, type Pixels } from "../src/core/image";
-import { buildPack, openPack } from "../src/core/pack";
+import { zipName } from "../src/core/names";
+import { buildPack, openPack, type Pack } from "../src/core/pack";
 import { applyPaint } from "../src/core/paint";
 import { findRegion, removePatch, splitRegions } from "../src/core/pick";
 import { render } from "../src/core/render";
@@ -165,18 +166,28 @@ describe("packs", () => {
     `<storeItem><en><name>${n}</name></en><de><name><![CDATA[${n} DE]]></name></de><image active="shop/${n}.dds"/><xmlFilename>v/${n}.xml</xmlFilename></storeItem>`;
   const vehicle = (n: string) => `<vehicle><name><en>${n}</en><de>M\xfcller ${n}</de></name><filename>v/${n}.i3d</filename></vehicle>`;
   const zip = zipSync({
-    "modDesc.xml": text(`<modDesc><storeItems><!-- ${item("Old")} -->${item("One")}${item("Two")}</storeItems></modDesc>`),
+    "modDesc.xml": text(`<modDesc><title><en>Pack</en><de><![CDATA[Paket]]></de></title><extraSourceFiles><sourceFile filename="lua/Shop.lua"/><sourceFile filename="lua/spec.lua"/></extraSourceFiles><storeItems><!-- ${item("Old")} -->${item("One")}${item("Two")}</storeItems></modDesc>`),
     "v/One.xml": latin(vehicle("One")),
     "v/Two.xml": latin(vehicle("Two")),
     "v/One.i3d": text(model),
-    "v/Two.i3d": text(model),
+    "v/Two.i3d": text(model.replace("../../other_mod/x.png", "../tex/only_two.png").replace("</Files>", '<File fileId="3" filename="../tex/scripted.png"/></Files>')),
+    "tex/only_two.png": text("x"),
+    "tex/scripted.dds": text("x"),
+    "lua/Shop.lua": text("g_shopScreen.sectionList[1] = 'x'; addModEventListener(shop)"),
+    "lua/spec.lua": text("setTexture('scripted' .. ext)"),
     "tex/cab.png": encodePng(halves([200, 20, 20], [30, 30, 30])),
   });
-  const colors = parseColors([{ name: "żółty", paint: "#F0B400" }]);
+  const colors = parseColors([{ name: "żółty", paint: "#F0B400" }, { name: "purple", paint: "#6B2FA0" }]);
+  const build = (from: Pack, xml: string) => {
+    const zips = new Map<string, Uint8Array>();
+    buildPack(from, xml, plan, colors, "My Pack (1).zip", (name, data) => zips.set(name, data));
+    return zips;
+  };
   const pack = openPack(zip);
   const region = findRegion(decodePng(pack.files.get("tex/cab.png")), 5, 5);
   const plan = { textures: [{ path: "tex/Cab.png", regions: [region] }], materials: ["2"] };
-  const out = buildPack(pack, "v/One.xml", plan, colors);
+  const zips = build(pack, "v/One.xml");
+  const out = zips.get("My_Pack_One_zolty.zip")!;
 
   it("lists machines, but not commented ones", () => {
     expect(pack.machines.map((m) => m.name)).toEqual(["One", "Two"]);
@@ -187,7 +198,27 @@ describe("packs", () => {
     files["modDesc.xml"] = text(read(files["modDesc.xml"]).replace("<name>Two</name>", "<name>One</name>"));
     expect(openPack(zipSync(files)).machines.map((m) => m.name)).toEqual(["One (One)", "One (Two)"]);
   });
-  it("adds a painted copy of one machine", () => {
+  it("makes one mod per color, each with only its own color", () => {
+    expect([...zips.keys()]).toEqual(["My_Pack_One_zolty.zip", "My_Pack_One_purple.zip"]);
+    const [first, second] = [...zips.values()].map((z) => unzipSync(z));
+    expect(Object.keys(first).some((f) => f.includes("purple"))).toBe(false);
+    expect(Object.keys(second).some((f) => f.includes("zolty"))).toBe(false);
+    expect(read(second["v/One_paint_purple.i3d"])).toContain('diffuseColor="0.4196 0.1843 0.6275 1"');
+    for (const [files, label] of [[first, "Żółty"], [second, "Purple"]] as const) {
+      const desc = read(files["modDesc.xml"]).replace(/<!--.*?-->/g, "");
+      expect(desc.match(/<storeItem>/g)).toHaveLength(1);
+      expect(desc).toContain(`<title><en>Pack - ${label}</en><de><![CDATA[Paket - ${label}]]></de></title>`);
+    }
+  });
+  it("leaves out the other machines and shop scripts, but nothing a script may need", () => {
+    const files = unzipSync(out);
+    for (const f of ["v/Two.xml", "v/Two.i3d", "v/One.xml", "tex/only_two.png", "tex/cab.png"]) expect(files[f], f).toBeUndefined();
+    expect(files["tex/scripted.dds"]).toBeDefined();
+    expect(files["lua/spec.lua"]).toBeDefined();
+    expect(read(files["modDesc.xml"])).not.toContain("Shop.lua");
+    expect(read(files["modDesc.xml"])).toContain("lua/spec.lua");
+  });
+  it("paints one machine", () => {
     const files = unzipSync(out);
     const desc = read(files["modDesc.xml"]);
     expect(desc).toContain("<name>One - Żółty</name>");
@@ -203,13 +234,21 @@ describe("packs", () => {
     expect(i3d).toContain("../../other_mod/x.png");
     expect(at(decodePng(files["tex/Cab_paint_onezolty.png"]), 5, 5)).toEqual([240, 180, 0]);
     expect(files["shop/One_paint_onezolty.dds"].length).toBeGreaterThan(1000);
-    expect(files["tex/cab.png"]).toEqual(unzipSync(zip)["tex/cab.png"]);
   });
-  it("takes the finished zip for another machine or color", () => {
-    const again = openPack(out);
-    expect(again.machines.map((m) => m.name)).toEqual(["One", "Two"]);
-    const both = read(unzipSync(buildPack(again, "v/Two.xml", plan, colors))["modDesc.xml"]);
-    expect([both.includes("One - Żółty"), both.includes("Two - Żółty")]).toEqual([true, true]);
-    expect(code(() => buildPack(again, "v/One.xml", plan, colors))).toBe("color-exists");
+  it("asks for the original instead of a finished zip", () => {
+    expect(code(() => openPack(out))).toBe("already-repainted");
+  });
+});
+
+describe("names", () => {
+  it("gives zips a name the game accepts", () => {
+    expect(zipName("Formatic_Pack (1).zip", "", "purple")).toBe("Formatic_Pack_purple.zip");
+    expect(zipName("600 Größe.zip", "red")).toBe("Mod_600_Gr_e_red.zip");
+  });
+  it("calls colors what people call them", () => {
+    const name = (paint: string) => describeColor(parseColors([{ name: "x", paint }])[0].color).join(" ").trim();
+    expect(["#F0B400", "#E8E9EB", "#1A1A1C", "#C8102E", "#3A3D42", "#6B2FA0", "#7E89A0", "#0B3D2E", "#6B3F1D", "#A0C4FF", "#FF69B4"].map(name)).toEqual(
+      ["yellow", "white", "black", "red", "dark grey", "purple", "grey", "dark green", "brown", "light blue", "pink"],
+    );
   });
 });

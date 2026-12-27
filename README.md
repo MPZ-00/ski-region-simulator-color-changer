@@ -1,5 +1,5 @@
 # Ski Region Simulator color changer
-Repaints the PistenBully 600 Polar and its tiller in Ski Region Simulator. Pick any colors you like and each one shows up in the shop as its own item, next to the original blue.
+Repaints the PistenBully 600 Polar and its tiller in Ski Region Simulator. Pick any colors you like. Each one becomes its own mod and shows up in the shop next to the original blue.
 
 ![White, red and yellow versions of the snowcat and tiller](docs/preview.png)
 
@@ -21,8 +21,8 @@ The finished page is `web/dist/color-changer.html`.
 ### Other mods
 The page also takes mods it doesn't know, such as packs with several machines. Drop the zip, pick a machine and click its paint. Marked parts turn pink, a second click takes them out again. Then choose colors as usual.
 
-- Only the machine you picked gets new shop items. The rest of the pack stays as it is.
-- To paint another machine from the same pack, drop the finished zip again.
+- The new zips only hold the machine you picked. Keep the original pack for the others.
+- To paint another machine, drop the original pack again.
 - Lettering and stickers keep their color.
 - Parts that share the same spot in a texture change together.
 
@@ -31,7 +31,7 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which fe
 
 1. Put the original mod zips into `mods/`. No need to unpack them.
 2. Run `uv run recolor.py white red`
-3. Back up your savegame. Then copy the zips from `copy-to-game/` into the game's mods folder and replace the old ones.
+3. Back up your savegame. Then copy the zips from `copy-to-game/` into the game's mods folder, next to the originals.
 
 Without uv, install Python 3.10 or newer, run `pip install "pillow>=11.3" numpy numba` once, and type `python` instead of `uv run`.
 
@@ -52,18 +52,21 @@ Pictures of each color land in `previews/`. `uv run recolor.py --help` shows the
 
 ## Questions
 **Can I have several colors at once?**  
-Yes. All colors sit in the same zip and show up as separate shop items. You can buy one of each.
+Yes. Every color is its own zip, for example `Pistenbully600PolarLEVELRED_Zermatt_red.zip`. Put as many as you like into the mods folder and buy one of each.
 
-**Do I have to rename the original?**  
-No. The new zip has the same name on purpose and still contains the blue one. Replace the old zip and don't keep both in the mods folder.
+**Do I have to rename or replace the original?**  
+No, leave it as it is. If you don't want the blue one in the shop, you can take its zip out. The new ones don't need it.
 
-**Can I add a color later?**  
-Yes, but list all colors again. The zips are rebuilt from scratch, so a color you leave out is gone from the shop. Sell those machines first.
+**Can I rename the new zips?**  
+Better not. The game wants plain letters, digits and underscores, so a second download called `... (1).zip` may not load.
+
+**Can I add or remove a color later?**  
+Yes. Make the new color and add its zip. To remove one, sell those machines first, then delete the zip.
 
 ## How it works
 The original paint is blue. For every texture pixel it works out how much of it is blue paint and swaps that part for your color. Snow, dirt and shading stay. The logos are separate images and get refilled.
 
-Each color gets its own textures, model file and shop entry inside the same mod, so the mod's scripts load only once.
+Each color is a full copy of the mod with its own textures, model file and shop entry.
 
 ## Other mods with the script
 The script only knows these two mods. Another one needs an entry in `mods.json`: its textures, the blue they are painted with, and its logo files. This only works for mods with blue paint.

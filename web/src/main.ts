@@ -61,7 +61,7 @@ const inputs: ColorInput[] = [fromList("yellow")];
 let fleet: PaintColor[] = parseColors(inputs);
 const mods = new Map<string, { zip: Uint8Array; mod: LoadedMod }>();
 /** a mod without ready-made settings, and the machine picked from it */
-let other: { name: string; zip: Uint8Array; pack: Pack; machine?: Machine; kit?: MachineKit } | null = null;
+let other: { name: string; zip: Uint8Array; pack: Pack; machine?: Machine; kit?: MachineKit; ready?: boolean } | null = null;
 
 // ---- layout
 
@@ -282,13 +282,14 @@ function showMarks() {
   const plan = other!.kit!.plan;
   const any = plan.textures.length + plan.materials.length > 0;
   $<HTMLButtonElement>(".next").disabled = !any;
-  $(".tip").textContent = any ? text.marked : text.clickHint;
+  $(".tip").textContent = !any ? text.clickHint : other!.ready ? text.markedReady : text.marked;
   draw();
 }
 
 function mark(x: number, y: number) {
   const kit = other!.kit!;
   const hit = slope.hit(x, y);
+  other!.ready = false;
   if (!hit) {
     $(".tip").textContent = text.notPaint;
     return;
@@ -311,7 +312,7 @@ async function choose(machine: Machine) {
   try {
     const kit = new MachineKit({ files: other!.pack.files, model: machine.model });
     slope.setKit(kit);
-    Object.assign(other!, { machine, kit });
+    Object.assign(other!, { machine, kit, ready: kit.markReady(machine.model) });
     angle = 0;
   } catch (e) {
     problems.append(make("p", {}, make("b", { textContent: machine.name }), document.createTextNode(` ${text.errors[e instanceof ModError ? e.code : "unknown"]}`)));

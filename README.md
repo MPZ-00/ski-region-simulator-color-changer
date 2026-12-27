@@ -1,12 +1,16 @@
 # Ski Region Simulator color changer
-Repaints the PistenBully 600 Polar and its tiller in Ski Region Simulator. Pick any colors you like. Each one becomes its own mod and shows up in the shop next to the original blue.
+Repaints snowcats in Ski Region Simulator. Pick any colors you like. Each one becomes its own mod and shows up in the shop next to the original.
+
+**[Open it in your browser: snowcat.mpz-00.me](https://snowcat.mpz-00.me/)**
 
 ![White, red and yellow versions of the snowcat and tiller](docs/preview.png)
 
-There are two ways to use it: a page in your browser, or a Python script. You need the original mods for both, by the Austrian Modding Team, robyb19 and Snowman73. They are not included here. One mod alone is fine too.
+There are two ways to use it: a page in your browser, or a Python script. You need the original mods for both, they are not included here. The page takes most snowcat mods. The script only knows the PistenBully 600 Polar Level Red and its tiller, by the Austrian Modding Team, robyb19 and Snowman73.
+
+This is new and has not been tried on many setups. Back up your savegame first. If a mod does not load or looks wrong, please [open an issue](https://github.com/MPZ-00/ski-region-simulator-color-changer/issues) and name the mod and the color.
 
 ## In the browser
-Open `color-changer.html`, drop your mod zips on the snow, pick your colors and save the finished zips. The page works offline and never sends your files anywhere.
+Open [snowcat.mpz-00.me](https://snowcat.mpz-00.me/), drop your mod zips on the snow, pick your colors and save the finished zips. Your files never leave your computer. The page has a link to download it as one file, which works offline.
 
 To build it yourself, install [Node.js](https://nodejs.org) 22 or newer, then:
 
@@ -19,7 +23,9 @@ npm run build
 The finished page is `web/dist/color-changer.html`.
 
 ### Other mods
-The page also takes mods it doesn't know, such as packs with several machines. Drop the zip, pick a machine and click its paint. Marked parts turn pink, a second click takes them out again. Then choose colors as usual.
+The page also takes other mods, such as packs with several machines. Drop the zip, pick a machine and click its paint. Marked parts turn pink, a second click takes them out again. Then choose colors as usual.
+
+The paint is already marked on the PistenBully 600 Polar SCR, the PistenBully 400 4F (also ParkPro), the Formatic 350 and all versions of the Prinoth New Leitwolf. You can still add or remove parts.
 
 - The new zips only hold the machine you picked. Keep the original pack for the others.
 - To paint another machine, drop the original pack again.

@@ -5,6 +5,7 @@ import { decodePng, isSticker, type Pixels } from "../core/image";
 import { bendTracks as bendModel, bounds, isMirrored, type Material as ModMaterial, type Matrix, readModel, tryTexture } from "../core/model";
 import { type PaintLayers, splitPaint } from "../core/paint";
 import { type PaintPlan, type Region, splitRegions } from "../core/pick";
+import { readyPlan } from "../core/ready";
 
 /** Shared by every material of one machine, so a new color is one assignment. */
 export interface Coat {
@@ -221,6 +222,23 @@ export class MachineKit {
     this.marked.delete(key);
     const img = this.picture(path);
     if (img && regions.length) this.marked.set(key, { regions, map: uploadLayers(splitRegions(img, regions)) });
+  }
+
+  /** Marks the paint of a machine this tool knows. False if the user has to do it. */
+  markReady(model: string): boolean {
+    const sources = this.parts.map((p) => p.source);
+    const plan = readyPlan({
+      model,
+      textures: [...new Set(sources.flatMap((m) => m.texture ?? []))],
+      picture: (path) => this.picture(path),
+      flat: (id) => {
+        const m = this.parts.find((p) => p.id === id)?.source;
+        return m?.flat ? (m.color.map((v) => Math.round(v * 255)) as RGB) : null;
+      },
+    });
+    plan?.textures.forEach(({ path, regions }) => this.setRegions(path, regions));
+    plan?.materials.forEach((m) => this.flat.add(m));
+    return !!plan;
   }
 
   toggleFlat(material: string) {

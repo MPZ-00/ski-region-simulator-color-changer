@@ -7,7 +7,7 @@ import { decodeDds, decodePng, encodePng, type Pixels } from "../src/core/image"
 import { zipName } from "../src/core/names";
 import { buildPack, openPack, type Pack } from "../src/core/pack";
 import { applyPaint } from "../src/core/paint";
-import { findRegion, removePatch, splitRegions } from "../src/core/pick";
+import { clickPaint, findRegion, splitRegions } from "../src/core/pick";
 import { render } from "../src/core/render";
 
 const code = (run: () => unknown) => {
@@ -36,31 +36,63 @@ describe("marking paint", () => {
   it("finds a color in the whole texture and leaves others alone", () => {
     const img = halves([200, 20, 20], [210, 165, 20]);
     for (let y = 0; y < 20; y++) img.data.set([200, 20, 20], (y * 40 + 38) * 4);
-    const out = applyPaint(splitRegions(img, [findRegion(img, 5, 5)]), white.color, white.lettering, []);
-    expect(at(out, 5, 5)).toEqual(white.color);
-    expect(at(out, 38, 5)).toEqual(white.color);
+    const out = applyPaint(splitRegions(img, [findRegion(img, 5, 5)]), white.paints, white.lettering, []);
+    expect(at(out, 5, 5)).toEqual(white.paints[0]);
+    expect(at(out, 38, 5)).toEqual(white.paints[0]);
     expect(at(out, 28, 5)).toEqual([210, 165, 20]);
   });
   it("stops grey paint at the panel's edge", () => {
     const img = halves([160, 160, 160], [35, 35, 35]);
     const region = findRegion(img, 5, 5);
     expect(region.strong).toBe(false);
-    const out = applyPaint(splitRegions(img, [region]), [200, 0, 0], [0, 0, 0], []);
+    const out = applyPaint(splitRegions(img, [region]), [[200, 0, 0]], [0, 0, 0], []);
     expect(at(out, 5, 5)).toEqual([200, 0, 0]);
     expect(at(out, 30, 5)).toEqual([35, 35, 35]);
   });
   it("keeps shading", () => {
     const img = halves([160, 160, 160], [152, 152, 152]);
-    const out = applyPaint(splitRegions(img, [findRegion(img, 5, 5)]), [200, 0, 0], [0, 0, 0], []);
+    const out = applyPaint(splitRegions(img, [findRegion(img, 5, 5)]), [[200, 0, 0]], [0, 0, 0], []);
     expect(at(out, 35, 5)[0]).toBeLessThan(at(out, 5, 5)[0]);
     expect(at(out, 35, 5)[0]).toBeGreaterThan(180);
   });
   it("takes back only the clicked patch", () => {
     const img = halves([200, 20, 20], [30, 30, 30]);
     for (let y = 0; y < 20; y++) img.data.set([200, 20, 20], (y * 40 + 38) * 4);
-    const [left] = removePatch(img, [findRegion(img, 5, 5)], 38, 5);
+    const [left] = clickPaint(img, [], [findRegion(img, 5, 5)], 38, 5, 0);
     expect([left.mask[5 * 40 + 5], left.mask[5 * 40 + 38]]).toEqual([1, 0]);
-    expect(removePatch(img, [left], 5, 5)).toEqual([]);
+    expect(clickPaint(img, [], [left], 5, 5, 0)).toEqual([]);
+  });
+
+  // one color all over, the model shows columns `from` to `to` on a square at `place`
+  const square = (place: number, from: number, to: number) => ({
+    item: { name: "", shapeId: "", materialIds: [], matrix: [] },
+    shape: {
+      positions: Float64Array.from([place, 0, 0, place + 1, 0, 0, place + 1, 1, 0, place, 1, 0]),
+      normals: new Float64Array(12),
+      uvs: Float64Array.from([from / 40, 1, to / 40, 1, to / 40, 0, from / 40, 0]),
+      triangles: Uint32Array.from([0, 1, 2, 0, 2, 3]),
+      subsets: [[0, 6]] as [number, number][],
+    },
+    faces: [0, 1, 2, 0, 2, 3],
+  });
+  const grey = halves([150, 150, 150], [150, 150, 150]);
+  const owner = (regions: { mask: Uint8Array; paint: number }[], x: number) => regions.filter((r) => r.mask[5 * 40 + x]).map((r) => r.paint);
+  it("gives a single part another paint and takes it back", () => {
+    const parts = [square(0, 0, 20), square(5, 22, 40)];
+    const all = clickPaint(grey, parts, [], 5, 5, 0);
+    expect([owner(all, 5), owner(all, 30)]).toEqual([[0], [0]]);
+    const two = clickPaint(grey, parts, all, 30, 5, 1);
+    expect([owner(two, 5), owner(two, 20), owner(two, 30)]).toEqual([[0], [0], [1]]);
+    const out = applyPaint(splitRegions(grey, two), [[200, 0, 0], [0, 0, 200]], [0, 0, 0], []);
+    expect([at(out, 5, 5), at(out, 30, 5)]).toEqual([[200, 0, 0], [0, 0, 200]]);
+    const back = clickPaint(grey, parts, two, 30, 5, 0);
+    expect([back.length, owner(back, 30)]).toEqual([1, [0]]);
+  });
+  it("keeps parts together that share texels", () => {
+    const two = clickPaint(grey, [square(0, 0, 20), square(5, 0, 20), square(9, 20, 40)], [findRegion(grey, 5, 5)], 5, 5, 1);
+    expect([owner(two, 5), owner(two, 30)]).toEqual([[1], [0]]);
+    const tiled = clickPaint(grey, [square(0, 0, 400), square(5, 22, 40)], [findRegion(grey, 5, 5)], 30, 5, 1);
+    expect([owner(tiled, 5), owner(tiled, 30)]).toEqual([[1], [1]]);
   });
 });
 
@@ -177,7 +209,7 @@ describe("packs", () => {
     "lua/spec.lua": text("setTexture('scripted' .. ext)"),
     "tex/cab.png": encodePng(halves([200, 20, 20], [30, 30, 30])),
   });
-  const colors = parseColors([{ name: "żółty", paint: "#F0B400" }, { name: "purple", paint: "#6B2FA0" }]);
+  const colors = parseColors([{ name: "żółty", paints: ["#F0B400"] }, { name: "purple", paints: ["#6B2FA0"] }]);
   const build = (from: Pack, xml: string) => {
     const zips = new Map<string, Uint8Array>();
     buildPack(from, xml, plan, colors, "My Pack (1).zip", (name, data) => zips.set(name, data));
@@ -185,7 +217,7 @@ describe("packs", () => {
   };
   const pack = openPack(zip);
   const region = findRegion(decodePng(pack.files.get("tex/cab.png")), 5, 5);
-  const plan = { textures: [{ path: "tex/Cab.png", regions: [region] }], materials: ["2"] };
+  const plan = { textures: [{ path: "tex/Cab.png", regions: [region] }], materials: [{ id: "2", paint: 0 }], cuts: [] };
   const zips = build(pack, "v/One.xml");
   const out = zips.get("My_Pack_One_zolty.zip")!;
 
@@ -235,6 +267,23 @@ describe("packs", () => {
     expect(at(decodePng(files["tex/Cab_paint_onezolty.png"]), 5, 5)).toEqual([240, 180, 0]);
     expect(files["shop/One_paint_onezolty.dds"].length).toBeGreaterThan(1000);
   });
+  it("puts several paints into one mod", () => {
+    const [mixed] = parseColors([{ name: "Yellow Black", paints: ["#F0B400", "#1A1A1C"] }]);
+    const saved = new Map<string, Uint8Array>();
+    buildPack(pack, "v/One.xml", { ...plan, materials: [{ id: "2", paint: 1 }] }, [mixed], "Pack.zip", (name, data) => saved.set(name, data));
+    expect([...saved.keys()]).toEqual(["Pack_One_yellowblack.zip"]);
+    const files = unzipSync([...saved.values()][0]);
+    expect(at(decodePng(files["tex/Cab_paint_oneyellowblack.png"]), 5, 5)).toEqual([240, 180, 0]);
+    expect(read(files["v/One_paint_yellowblack.i3d"])).toContain('diffuseColor="0.1020 0.1020 0.1098 1"');
+  });
+  it("opens a mod inside a folder and saves it without", () => {
+    const files = Object.fromEntries(Object.entries(unzipSync(zip)).map(([n, b]) => [`Some Mod/${n}`, b]));
+    const nested = openPack(zipSync({ ...files, "readme.txt": text("x") }));
+    expect(nested.machines.map((m) => m.name)).toEqual(["One", "Two"]);
+    const names = Object.keys(unzipSync([...build(nested, "v/One.xml").values()][0]));
+    expect(names).toContain("modDesc.xml");
+    expect(names.some((n) => n.includes("Some Mod") || n === "readme.txt")).toBe(false);
+  });
   it("asks for the original instead of a finished zip", () => {
     expect(code(() => openPack(out))).toBe("already-repainted");
   });
@@ -246,7 +295,7 @@ describe("names", () => {
     expect(zipName("600 Größe.zip", "red")).toBe("Mod_600_Gr_e_red.zip");
   });
   it("calls colors what people call them", () => {
-    const name = (paint: string) => describeColor(parseColors([{ name: "x", paint }])[0].color).join(" ").trim();
+    const name = (paint: string) => describeColor(parseColors([{ name: "x", paints: [paint] }])[0].paints[0]).join(" ").trim();
     expect(["#F0B400", "#E8E9EB", "#1A1A1C", "#C8102E", "#3A3D42", "#6B2FA0", "#7E89A0", "#0B3D2E", "#6B3F1D", "#A0C4FF", "#FF69B4"].map(name)).toEqual(
       ["yellow", "white", "black", "red", "dark grey", "purple", "grey", "dark green", "brown", "light blue", "pink"],
     );

@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import type { PaintColor } from "../core/colors";
-import type { LoadedMod } from "../core/mod";
 import { type Coat, MachineKit, newCoat, setCoat, type Hit } from "./machine";
 
 /** Lane width in meters, a little more than the tiller. */
@@ -21,6 +20,8 @@ export type Daytime = keyof typeof LOOKS;
 
 interface Lane {
   group: THREE.Group;
+  /** one per machine of the team */
+  bodies: THREE.Group[];
   coat: Coat;
 }
 
@@ -121,24 +122,16 @@ export class Slope {
   }
   private readonly sunFrom = new THREE.Vector3();
 
-  setMods(mods: LoadedMod[]) {
-    for (const { kit } of this.kits) kit.dispose();
+  /** The machines of one team. A tiller hangs on its snowcat, or stands alone when there is none. */
+  setKits(machines: { kit: MachineKit; hitch?: number[] }[]) {
+    for (const { kit } of this.kits) if (!machines.some((m) => m.kit === kit)) kit.dispose();
     this.kits.length = 0;
-    const cat = mods.find((m) => m.config.hitch[2] < 0);
-    for (const m of mods) {
-      const offset = new THREE.Vector3();
-      // the tiller hangs on the snowcat, or stands alone when there is none
-      if (cat && m !== cat) offset.fromArray(cat.config.hitch).sub(new THREE.Vector3().fromArray(m.config.hitch));
-      this.kits.push({ kit: new MachineKit({ files: m.files, model: `${m.config.vehicle}.i3d`, config: m.config }), offset });
+    const cat = machines.find((m) => m.hitch && m.hitch[2] < 0);
+    for (const m of machines) {
+      const offset = m.kit.offset.clone();
+      if (cat?.hitch && m.hitch && m !== cat) offset.fromArray(cat.hitch).sub(new THREE.Vector3().fromArray(m.hitch));
+      this.kits.push({ kit: m.kit, offset });
     }
-    this.clear();
-  }
-
-  /** Shows a single machine that has no ready-made settings. */
-  setKit(kit: MachineKit) {
-    for (const old of this.kits) old.kit.dispose();
-    this.kits.length = 0;
-    this.kits.push({ kit, offset: kit.offset });
     this.clear();
   }
 
@@ -148,13 +141,18 @@ export class Slope {
     this.lanes.length = 0;
   }
 
-  /** What lies under a point of the window, on the first machine. */
-  hit(x: number, y: number): Hit | null {
+  /** What lies under a point of the window, on the first lane. */
+  hit(x: number, y: number): { kit: MachineKit; hit: Hit } | null {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((x / w) * 2 - 1, 1 - (y / h) * 2), this.camera);
-    this.lanes[0].group.updateMatrixWorld(true);
-    return this.kits[0].kit.hit(ray, this.lanes[0].group);
+    const { group, bodies } = this.lanes[0];
+    group.updateMatrixWorld(true);
+    const hits = this.kits.flatMap(({ kit }, i) => {
+      const hit = kit.hit(ray, bodies[i]);
+      return hit ? { kit, hit } : [];
+    });
+    return hits.sort((a, b) => a.hit.distance - b.hit.distance)[0] ?? null;
   }
 
   /** The lanes to frame for one machine, large, in the middle. */
@@ -169,10 +167,12 @@ export class Slope {
     while (this.lanes.length < colors.length) {
       const coat = newCoat();
       const group = new THREE.Group();
+      const bodies: THREE.Group[] = [];
       for (const { kit, offset } of this.kits) {
         const part = kit.build(coat);
         part.position.copy(offset);
         group.add(part);
+        bodies.push(part);
         for (const lamp of kit.lamps) {
           const sprite = new THREE.Sprite(this.glow);
           sprite.position.copy(lamp).add(offset);
@@ -181,10 +181,10 @@ export class Slope {
         }
       }
       this.scene.add(group);
-      this.lanes.push({ group, coat });
+      this.lanes.push({ group, bodies, coat });
     }
     colors.forEach((c, i) => {
-      setCoat(this.lanes[i].coat, c.color, c.lettering);
+      setCoat(this.lanes[i].coat, c.paints, c.lettering);
       this.drive(i, 0);
     });
     this.laneCount.value = colors.length;

@@ -1,57 +1,65 @@
-import type { RGB } from "./config";
 import type { Pixels } from "./image";
 import { findRegion, type PaintPlan } from "./pick";
 
-/** Where the paint of a well-known machine is, and the color it must have there. */
-type Spot = { texture: string; at: [x: number, y: number]; color: RGB } | { material: string; color: RGB };
+/** Where the paint of a well-known machine is, and how much of the texture it covers there. */
+type Spot = { texture: string; at: [x: number, y: number]; share: number } | { material: string };
 
-const spot = (texture: string, x: number, y: number, ...color: RGB): Spot => ({ texture: texture.toLowerCase(), at: [x, y], color });
-const SHELL_2021 = [spot("newtextures/Everest/grigio2", 0, 0, 127, 127, 127)];
+const spot = (texture: string, x: number, y: number, share: number): Spot => ({ texture: texture.toLowerCase(), at: [x, y], share });
+const SHELL_2021 = [[spot("newtextures/Everest/grigio2", 0, 0, 1)]];
 
-/** by the model's file name; texture paths have no ending, because mods mix .tex, .dds and .png */
-const READY: Record<string, Spot[]> = {
-  "pistenbully600.i3d": [spot("textures/pistenbully600_diffuse", 1591, 1643, 255, 20, 24), spot("vehicles/pistenbully600/carter600SCR", 731, 651, 244, 13, 7)],
-  "pistenbully400.i3d": [spot("textures/pistenbully400_diffuse", 1321, 1982, 255, 20, 4), spot("carter4004F", 725, 620, 255, 20, 4), spot("rosso", 0, 0, 255, 3, 3)],
-  "pistenbully400pro.i3d": [spot("textures/pistenbully400_diffusePRO", 1321, 1982, 255, 20, 4), spot("rosso", 0, 0, 255, 3, 3)],
-  "formatic350.i3d": [{ material: "28", color: [255, 255, 255] }],
-  "prinothnewleitwolf.i3d": [spot("newtextures/NewLeitwolf", 1130, 1771, 159, 159, 159)],
-  "prinothnewleitwolfx.i3d": [spot("newtextures/NewLeitwolfX", 1720, 1796, 163, 163, 163)],
-  "prinothnewleitwolfc.i3d": [spot("newtextures/NewLeitwolfC", 1130, 1771, 0, 110, 187)],
-  "prinothnewleitwolf_grosseck.i3d": [spot("Grosseck/NewLeitwolf", 1132, 1771, 255, 106, 0)],
+/** By the model's file name, because different mods share it with several layouts each. Texture paths have no ending, mods mix .tex, .dds and .png. */
+const READY: Record<string, Spot[][]> = {
+  "pistenbully600.i3d": [
+    [spot("textures/pistenbully600_diffuse", 1591, 1643, 0.209), spot("vehicles/pistenbully600/carter600SCR", 731, 651, 0.621)],
+    [spot("textures/pistenbully600_diffuse", 1591, 1643, 0.133), spot("vehicles/pistenbully600/carter", 594, 1221, 0.173)],
+  ],
+  "groomer400.i3d": [[spot("textures/pistenbully400_diffuse", 557, 598, 0.047)]],
+  "pistenbully400.i3d": [[spot("textures/pistenbully400_diffuse", 1321, 1982, 0.089), spot("carter4004F", 725, 620, 0.243), spot("rosso", 0, 0, 1)]],
+  "pistenbully400pro.i3d": [[spot("textures/pistenbully400_diffusePRO", 1321, 1982, 0.086), spot("rosso", 0, 0, 1)]],
+  "formatic350.i3d": [[{ material: "28" }]],
+  "prinothnewleitwolf.i3d": [[spot("newtextures/NewLeitwolf", 1130, 1771, 0.164)]],
+  "prinothnewleitwolfx.i3d": [[spot("newtextures/NewLeitwolfX", 1720, 1796, 0.139)]],
+  "prinothnewleitwolfc.i3d": [[spot("newtextures/NewLeitwolfC", 1130, 1771, 0.224)]],
+  "prinothnewleitwolf_grosseck.i3d": [[spot("Grosseck/NewLeitwolf", 1132, 1771, 0.075)]],
   "prinothnewleitwolf2021.i3d": SHELL_2021,
   "prinothnewleitwolf2021nw.i3d": SHELL_2021,
 };
-
-const close = (a: ArrayLike<number>, b: RGB) => b.every((v, i) => Math.abs(v - a[i]) <= 12);
 
 export interface Look {
   model: string;
   textures: string[];
   picture(path: string): Pixels | null;
-  /** color of a material without a texture */
-  flat(material: string): RGB | null;
+  /** whether a material is a plain color without a texture */
+  flat(material: string): boolean;
 }
 
-/** The paint of a machine this tool knows. Null if it is another one or was changed, then the user marks it. */
-export function readyPlan({ model, textures, picture, flat }: Look): PaintPlan | null {
-  const spots = Object.hasOwn(READY, fileName(model)) ? READY[fileName(model)] : [];
-  const plan: PaintPlan = { textures: [], materials: [] };
+/** The paint of a machine this tool knows, in whatever color it is. Null if the layout differs, then the user marks it. */
+export function readyPlan({ model, ...look }: Look): PaintPlan | null {
+  const name = model.split("/").at(-1)!.toLowerCase();
+  for (const spots of Object.hasOwn(READY, name) ? READY[name] : []) {
+    const plan = follow(spots, look);
+    if (plan) return plan;
+  }
+  return null;
+}
+
+function follow(spots: Spot[], { textures, picture, flat }: Omit<Look, "model">): PaintPlan | null {
+  const plan: PaintPlan = { textures: [], materials: [], cuts: [] };
   for (const s of spots) {
     if ("material" in s) {
-      const color = flat(s.material);
-      if (!color || !close(color, s.color)) return null;
-      plan.materials.push(s.material);
+      if (!flat(s.material)) return null;
+      plan.materials.push({ id: s.material, paint: 0 });
       continue;
     }
     const path = textures.find((t) => t.toLowerCase().replace(/\.[^.]*$/, "") === s.texture);
     const img = path && picture(path);
-    if (!img) return null;
     const [x, y] = s.at;
-    const i = (y * img.width + x) * 4;
-    if (x >= img.width || y >= img.height || !close(img.data.subarray(i, i + 3), s.color)) return null;
-    plan.textures.push({ path, regions: [findRegion(img, x, y)] });
+    if (!img || x >= img.width || y >= img.height) return null;
+    const region = findRegion(img, x, y);
+    const share = region.mask.reduce((a, b) => a + b, 0) / region.mask.length;
+    // rust and lamps count in for some colors, so there may well be more, but not less
+    if (share < s.share * 0.65 || share > s.share * 3) return null;
+    plan.textures.push({ path, regions: [region] });
   }
-  return spots.length ? plan : null;
+  return plan;
 }
-
-const fileName = (path: string) => path.split("/").at(-1)!.toLowerCase();

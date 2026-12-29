@@ -13,10 +13,10 @@ describe("languages", () => {
   });
   it.each(Object.entries(LANGUAGES))("%s has color names the game files can use", (_, { texts }) => {
     const names = HUES.flatMap((h) => SHADES.map((s) => texts.colorName(s, h)));
-    expect(new Set(parseColors(names.map((name) => ({ name, paint: "#123456" }))).map((c) => c.slug)).size).toBe(36);
+    expect(new Set(parseColors(names.map((name) => ({ name, paints: ["#123456"] }))).map((c) => c.slug)).size).toBe(36);
     expect(Math.max(...names.map((n) => n.length))).toBeLessThanOrEqual(24);
   });
   it("counts in Polish", () => {
-    expect([1, 2, 5, 12].map(LANGUAGES.pl.texts.count)).toEqual(["1 kolor", "2 kolory", "5 kolorów", "12 kolorów"]);
+    expect([1, 2, 5, 12].map(LANGUAGES.pl.texts.count)).toEqual(["1 wersja", "2 wersje", "5 wersji", "12 wersji"]);
   });
 });

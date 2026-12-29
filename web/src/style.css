@@ -59,7 +59,6 @@ header span { display: block; }
 .steps li::before { content: counter(step) " "; }
 .steps [aria-current] { border-color: var(--ink); font-weight: 800; }
 [data-state="empty"] .steps, body:not([data-state="empty"]) .intro, body:not([data-state="edit"]) .guide { display: none; }
-body:not([data-pack]) [data-step="mark"] { display: none; }
 
 /* above the drop area, which covers the whole window */
 .daytime { position: fixed; z-index: 1; right: 40px; top: 32px; display: flex; gap: 20px; }
@@ -82,6 +81,20 @@ main:active { cursor: grabbing; }
 .name:focus { outline: 0; border-bottom-width: 6px; margin-bottom: -3px; }
 .wrong { min-height: 1.35em; font-weight: 800; }
 .row { display: grid; grid-template-columns: minmax(76px, max-content) 64px 1fr; column-gap: 12px; align-items: center; min-height: 48px; }
+.many { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+.many .row { grid-template-columns: 1fr 34px 8ch; column-gap: 7px; min-height: 40px; }
+.many .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.many input[type="color"] { width: 34px; height: 30px; }
+.many .code { width: 8ch; }
+/* only a number and its color, the picker still takes a code */
+.crowd { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 8px; counter-reset: paint; }
+.crowd .row { grid-template-columns: max-content 1fr; column-gap: 5px; min-height: 36px; counter-increment: paint; }
+.crowd .row::before { content: counter(paint); }
+.crowd .row span, .crowd .code { display: none; }
+.crowd .lettering { grid-column: span 2; counter-increment: none; }
+.crowd .lettering::before { content: none; }
+.crowd .lettering span { display: block; }
+.crowd input[type="color"] { width: 100%; max-width: 48px; height: 28px; }
 .code { width: 9ch; padding: 4px 0; background: none; border: 0; border-bottom: 2px solid var(--line); font-variant-numeric: tabular-nums; }
 .code::placeholder { color: inherit; opacity: 0.85; }
 [aria-invalid="true"] { border-bottom: 3px dashed var(--ink) !important; }
@@ -114,10 +127,13 @@ footer button { pointer-events: auto; }
 .panels { pointer-events: none; }
 .panels div { display: flex; align-items: center; gap: 28px; }
 .panels button { pointer-events: auto; }
+.panels .paints { flex-wrap: wrap; gap: 6px 22px; }
+.brush { display: flex; align-items: center; gap: 8px; padding: 4px 0; background: none; border: 0; border-bottom: 3px solid transparent; }
+.brush::before { content: ""; width: 22px; height: 22px; border: 2px solid var(--ink); background: var(--marker); }
+.brush[aria-pressed="true"] { border-color: var(--ink); font-weight: 800; }
 [data-state="panels"] main { cursor: crosshair; touch-action: none; }
 [data-state="panels"] .lanes { display: none; }
 .panels p { max-width: 62ch; min-height: 2.7em; }
-body:not([data-pack]) .change { display: none; }
 .links { display: flex; flex-wrap: wrap; gap: 6px 24px; }
 .links a { color: inherit; text-underline-offset: 4px; }
 .languages [aria-current] { font-weight: 800; text-decoration: none; }
@@ -143,9 +159,11 @@ body:not([data-pack]) .change { display: none; }
   .guide span { display: inline; }
   .daytime { top: 14px; }
   .name { font-size: 9.5vh; }
-  .row { min-height: 38px; }
+  .row, .many .row { min-height: 38px; }
+  .crowd .row { min-height: 32px; }
   .wrong { line-height: 1.1; min-height: 1.1em; }
   input[type="color"] { height: 32px; }
+  .many input[type="color"], .crowd input[type="color"] { height: 27px; }
   .machines, .panels { bottom: 24px; gap: 8px; }
   .machines h2, .panels h2 { font-size: 9.5vh; }
   .panels p { max-width: none; min-height: 0; }
@@ -158,6 +176,9 @@ body:not([data-pack]) .change { display: none; }
   h1 { font-size: 36px; }
   .daytime { right: 20px; top: 14px; gap: 14px; }
   .hint, .count { display: none; }
+  .many { display: block; }
+  .many .row { grid-template-columns: minmax(76px, max-content) 34px 8ch; min-height: 33px; }
+  .many input[type="color"] { height: 25px; }
   footer { left: 20px; right: 20px; bottom: 20px; justify-content: space-between; }
   .drop { padding: 20px; }
   .machines, .panels { left: 20px; right: 20px; bottom: 20px; }

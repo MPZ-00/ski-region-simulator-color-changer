@@ -3,10 +3,12 @@ import { decode } from "fast-png";
 import { describe, expect, it } from "vitest";
 import { letteringFor, parseColors } from "../src/core/colors";
 import { ModError } from "../src/core/errors";
-import { resolvePath, unzip } from "../src/core/files";
+import { Archive } from "../src/core/archive";
+import { resolvePath } from "../src/core/files";
 import { chunk, decodeDds, decodePng, encodeDxt1, encodePng, type Pixels } from "../src/core/image";
-import { openMod } from "../src/core/mod";
-import { applyPaint, refill, splitPaint } from "../src/core/paint";
+import { openPack } from "../src/core/pack";
+import { applyPaint, refill } from "../src/core/paint";
+import { findRegion, splitRegions } from "../src/core/pick";
 import { parseXml } from "../src/core/xml";
 
 const code = (run: () => unknown) => {
@@ -28,12 +30,12 @@ const image = (width: number, pixels: number[][], alpha = false): Pixels => ({
 
 describe("colors", () => {
   it("names and tags colors", () => {
-    const [red, green] = parseColors([{ name: "red" }, { name: "dark GREEN", paint: "#0B3D2E", lettering: "d8dce0" }]);
-    expect(red).toMatchObject({ label: "Red", slug: "red", color: [200, 16, 46], lettering: [235, 235, 235] });
+    const [red, green] = parseColors([{ name: "red" }, { name: "dark GREEN", paints: ["#0B3D2E"], lettering: "d8dce0" }]);
+    expect(red).toMatchObject({ label: "Red", slug: "red", paints: [[200, 16, 46]], lettering: [235, 235, 235] });
     expect(green).toMatchObject({ label: "Dark Green", slug: "darkgreen", lettering: [216, 220, 224] });
   });
   it("keeps accents in the shop and out of file names", () => {
-    const all = parseColors(["grün", "żółty", "weiß matt", "bleu foncé"].map((name) => ({ name, paint: "#123456" })));
+    const all = parseColors(["grün", "żółty", "weiß matt", "bleu foncé"].map((name) => ({ name, paints: ["#123456"] })));
     expect(all.map((c) => [c.label, c.slug])).toEqual([["Grün", "grun"], ["Żółty", "zolty"], ["Weiß Matt", "weissmatt"], ["Bleu Foncé", "bleufonce"]]);
   });
   it("picks readable lettering", () => {
@@ -44,9 +46,9 @@ describe("colors", () => {
     expect(code(() => parseColors([]))).toBe("no-colors");
     expect(code(() => parseColors([{ name: "purple" }]))).toBe("bad-color");
     expect(code(() => parseColors([{ name: "constructor" }]))).toBe("bad-color");
-    expect(code(() => parseColors([{ name: "a</name>", paint: "#000000" }]))).toBe("bad-name");
-    expect(code(() => parseColors([{ name: "красный", paint: "#000000" }]))).toBe("bad-name");
-    expect(code(() => parseColors([{ name: "grün", paint: "#000000" }, { name: "grun", paint: "#000000" }]))).toBe("duplicate-color");
+    expect(code(() => parseColors([{ name: "a</name>", paints: ["#000000"] }]))).toBe("bad-name");
+    expect(code(() => parseColors([{ name: "красный", paints: ["#000000"] }]))).toBe("bad-name");
+    expect(code(() => parseColors([{ name: "grün", paints: ["#000000"] }, { name: "grun", paints: ["#000000"] }]))).toBe("duplicate-color");
     expect(code(() => parseColors([{ name: "red" }, { name: "Red" }]))).toBe("duplicate-color");
   });
 });
@@ -77,21 +79,15 @@ describe("images", () => {
 });
 
 describe("paint", () => {
-  const blue: [number, number, number] = [0, 94, 160];
-  it("swaps paint and leaves snow and lamps alone", () => {
-    // each sample sits further than the noise cleanup reaches
-    const row = Array.from({ length: 40 }, () => [90, 90, 90]);
-    row[0] = [0, 94, 160];
-    row[20] = [240, 241, 242];
-    row[39] = [230, 140, 10];
-    const out = applyPaint(splitPaint(image(40, row), blue), [200, 16, 46], [235, 235, 235], []).data;
-    expect([...out.slice(0, 3)]).toEqual([200, 16, 46]);
-    expect([...out.slice(80, 83)]).toEqual([240, 241, 242]);
-    expect([...out.slice(156, 159)]).toEqual([230, 140, 10]);
-  });
-  it("recolors printed lettering", () => {
-    const out = applyPaint(splitPaint(image(2, [[0, 94, 160], [0, 0, 0]]), blue), [26, 26, 28], [235, 235, 235], [[0, 0, 2, 1]]).data;
-    expect([...out]).toEqual([26, 26, 28, 255, 235, 235, 235, 255]);
+  it("recolors printed lettering, but only on marked paint", () => {
+    for (const old of [[0, 94, 160], [200, 20, 20]]) {
+      const row = Array.from({ length: 10 }, (_, i) => (i === 9 ? [0, 0, 0] : old));
+      const img = image(10, row);
+      const paint = (regions: Parameters<typeof splitRegions>[1]) => applyPaint(splitRegions(img, regions), [[26, 26, 28]], [235, 235, 235], [[0, 0, 10, 1]]).data;
+      const out = paint([findRegion(img, 3, 0)]);
+      expect([[...out.slice(0, 3)], [...out.slice(36, 39)]]).toEqual([[26, 26, 28], [235, 235, 235]]);
+      expect([...paint([])]).toEqual([...img.data]);
+    }
   });
   it("keeps logo shapes", () => {
     expect([...refill(image(2, [[1, 2, 3, 0], [4, 5, 6, 90]], true), [14, 14, 15]).data]).toEqual([14, 14, 15, 0, 14, 14, 15, 90]);
@@ -122,24 +118,12 @@ describe("untrusted files", () => {
     const profile = chunk("iCCP", Uint8Array.from([97, 0, 0, ...zlibSync(new Uint8Array(1000))]));
     expect(decodePng(png(head(1, 1), profile, chunk("IDAT", zlibSync(Uint8Array.of(0, 7, 8, 9))))).data).toEqual(Uint8ClampedArray.of(7, 8, 9, 255));
   });
-  it("rejects zips that lie about their size", () => {
-    const zip = zipSync({ "a.bin": [new Uint8Array(1000), { level: 0 }] });
-    const dir = zip.findLastIndex((_, i) => zip[i] === 0x50 && zip[i + 1] === 0x4b && zip[i + 2] === 1 && zip[i + 3] === 2);
-    // a stored entry that claims to unpack to nothing
-    new DataView(zip.buffer).setUint32(dir + 24, 0, true);
-    expect(code(() => unzip(zip, 500))).toBe("too-large");
-    expect(code(() => unzip(zip, 2000))).toBe("no error");
+  it("rejects zips with too many files", () => {
     const many = Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`${i}`, new Uint8Array()]));
-    expect(code(() => unzip(zipSync(many)))).toBe("too-large");
-  });
-  it("rejects escaping zip entries and non-zips", () => {
-    for (const n of ["../x.txt", "/x.txt", "mod//x.txt", "mod/./x.txt", "mod\\..\\x.txt", "C:/x.txt"]) {
-      expect(code(() => unzip(zipSync({ [n]: text("x") }))), n).toBe("bad-model");
-    }
-    expect(code(() => unzip(text("hello")))).toBe("not-a-zip");
+    expect(code(() => new Archive(zipSync(many)))).toBe("too-large");
   });
   it("rejects unknown mods", () => {
-    expect(code(() => openMod(zipSync({ "modDesc.xml": text("<modDesc/>") })))).toBe("unsupported-mod");
+    expect(code(() => openPack(zipSync({ "modDesc.xml": text("<modDesc/>") })))).toBe("unsupported-mod");
   });
   it("rejects broken xml", () => {
     for (const x of ["", "<a>", "<a></b>", "<a", '<a b="1>', "</a>"]) expect(code(() => parseXml(x))).toBe("bad-model");

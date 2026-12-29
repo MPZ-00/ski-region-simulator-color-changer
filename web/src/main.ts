@@ -2,11 +2,10 @@ import "./style.css";
 import { type ColorInput, describe, type Hue, type PaintColor, parseColors } from "./core/colors";
 import { COLORS, type RGB } from "./core/config";
 import { ModError } from "./core/errors";
-import { findConfig, type LoadedMod, openMod } from "./core/mod";
 import { type Machine, openPack, type Pack } from "./core/pack";
-import { findRegion, removePatch } from "./core/pick";
+import type { PaintPlan } from "./core/pick";
 import { LANGUAGES, pickLanguage } from "./i18n";
-import { MachineKit } from "./view/machine";
+import { MachineKit, MAX_PAINTS } from "./view/machine";
 import { type Daytime, Slope } from "./view/slope";
 import type { Job, Report } from "./worker";
 import BuildWorker from "./worker?worker&inline";
@@ -73,18 +72,32 @@ try {
 
 /** Built-in colors keep their plain name, whatever their exact shade. */
 function nameOf(paint: string): string {
-  const [{ color }] = parseColors([{ name: "x", paint }]);
+  const [color] = parseColors([{ name: "x", paints: [paint] }])[0].paints;
   const known = Object.keys(COLORS).find((c) => `#${COLORS[c]}`.toUpperCase() === hex(color));
   return known ? text.colorName("", known as Hue) : text.colorName(...describe(color));
 }
-const fromList = (name: string): ColorInput => ({ name: nameOf(`#${COLORS[name]}`), paint: `#${COLORS[name]}` });
-// one machine to start with, in a color that stands out from the usual red, white and grey
-const inputs: ColorInput[] = [fromList("yellow")];
+/** One version of the machine, with a color for each of its paints. */
+interface Version extends ColorInput {
+  paints: string[];
+}
+const listed = (name: string) => `#${COLORS[name]}`;
+const LIST = Object.keys(COLORS).map(listed);
+// yellow stands out from the usual red, white and grey, and black goes with everything
+const FIRST = ["yellow", "black", "white", "red", "green", "orange"].map(listed);
+/** A color for one more paint, one the version does not have yet. */
+const another = (used: string[]) => FIRST.find((c) => !used.includes(c)) ?? "#7A8088";
+const inputs: Version[] = [{ name: nameOf(FIRST[0]), paints: [FIRST[0]] }];
 /** the last fleet without mistakes, which is what the machines show */
 let fleet: PaintColor[] = parseColors(inputs);
-const mods = new Map<string, { zip: Uint8Array; mod: LoadedMod }>();
-/** a mod without ready-made settings, and the machine picked from it */
-let other: { name: string; zip: Uint8Array; pack: Pack; machine?: Machine; kit?: MachineKit; ready?: boolean } | null = null;
+interface Opened {
+  name: string;
+  zip: Uint8Array;
+  pack: Pack;
+}
+/** the pack to pick a machine from */
+let source: Opened | null = null;
+/** what gets painted: one machine, or a snowcat with its tiller */
+let team: (Opened & { machine: Machine; kit: MachineKit })[] = [];
 
 // ---- layout
 
@@ -173,7 +186,8 @@ function refresh() {
   [...lanes.children].forEach((node, i) => {
     node.querySelector(".wrong")!.textContent = wrong[i];
     const fields = node.querySelectorAll<HTMLInputElement>(".name, .code");
-    const bad = [!!wrong[i] && valid({ name: "x", paint: inputs[i].paint, lettering: inputs[i].lettering }), !isCode(inputs[i].paint), !!inputs[i].lettering && !isCode(inputs[i].lettering)];
+    const { paints, lettering } = inputs[i];
+    const bad = [!!wrong[i] && valid({ name: "x", paints, lettering }), ...paints.map((p) => !isCode(p)), !!lettering && !isCode(lettering)];
     fields.forEach((f, n) => f.setAttribute("aria-invalid", String(bad[n])));
   });
   const ok = wrong.every((w) => !w);
@@ -181,21 +195,27 @@ function refresh() {
     fleet = parseColors(inputs);
     slope.setColors(fleet);
     [...lanes.children].forEach((node, i) => {
-      const [paint, lettering] = node.querySelectorAll<HTMLInputElement>("input[type=color]");
-      paint.value = hex(fleet[i].color).toLowerCase();
-      if (lettering) lettering.value = hex(fleet[i].lettering).toLowerCase();
+      const shown = [...fleet[i].paints, fleet[i].lettering];
+      node.querySelectorAll<HTMLInputElement>("input[type=color]").forEach((f, n) => (f.value = hex(shown[n]).toLowerCase()));
     });
   }
   $<HTMLButtonElement>(".make").disabled = !ok || !inputs.length;
   $<HTMLButtonElement>(".add").disabled = inputs.length >= MAX_COLORS;
   $(".count").textContent = text.count(inputs.length);
-  $(".make").textContent = text.make(inputs.length * (other ? 1 : mods.size));
+  $(".make").textContent = text.make(inputs.length * team.length);
   slope.render();
 }
 const isCode = (v: string | undefined) => /^#?[0-9a-f]{6}$/i.test(v ?? "");
 
 /** names someone typed, which must not follow the color */
 const typed = new WeakSet<ColorInput>();
+
+/** All colors of a version, as long as they fit into the name field. */
+function namesOf(paints: string[]): string {
+  const names = [...new Set(paints.map(nameOf))];
+  while (names.length > 1 && names.join(" ").length > 24) names.pop();
+  return names.join(" ");
+}
 
 function freeName(wanted: string, self?: ColorInput): string {
   const used = new Set(inputs.filter((c) => c !== self).map((c) => c.name.trim().toLowerCase()));
@@ -204,31 +224,32 @@ function freeName(wanted: string, self?: ColorInput): string {
   return name;
 }
 
-function rename(input: ColorInput) {
-  if (typed.has(input) || !isCode(input.paint)) return;
-  input.name = freeName(nameOf(input.paint!), input);
-  lanes.children[inputs.indexOf(input)].querySelector<HTMLInputElement>(".name")!.value = input.name;
+function rename(input: Version) {
+  if (typed.has(input) || !input.paints.every(isCode)) return;
+  input.name = freeName(namesOf(input.paints), input);
+  const field = lanes.children[inputs.indexOf(input)]?.querySelector<HTMLInputElement>(".name");
+  if (field) field.value = input.name;
 }
 
-function row(input: ColorInput, key: "paint" | "lettering", placeholder: string) {
-  const label = text[key];
+function row(input: Version, key: number | "lettering") {
+  const label = key === "lettering" ? text.lettering : input.paints.length > 1 ? text.paintNr(key + 1) : text.paint;
   const pick = make("input", { type: "color", ariaLabel: `${label}, ${input.name}` });
-  const field = make("input", { className: "code", value: input[key] ?? "", placeholder, ariaLabel: `${label} #RRGGBB, ${input.name}`, spellcheck: false, autocomplete: "off", maxLength: 7 });
-  pick.addEventListener("input", () => {
-    input[key] = field.value = pick.value.toUpperCase();
-    if (key === "paint") rename(input);
+  const value = key === "lettering" ? (input.lettering ?? "") : input.paints[key];
+  const field = make("input", { className: "code", value, placeholder: key === "lettering" ? text.auto : "", ariaLabel: `${label} #RRGGBB, ${input.name}`, spellcheck: false, autocomplete: "off", maxLength: 7 });
+  const change = (v: string) => {
+    if (key === "lettering") input.lettering = v || undefined;
+    else {
+      input.paints[key] = v;
+      rename(input);
+    }
     refresh();
-  });
-  field.addEventListener("input", () => {
-    const v = field.value.trim();
-    input[key] = v || (key === "lettering" ? undefined : "");
-    if (key === "paint") rename(input);
-    refresh();
-  });
-  return make("div", { className: "row" }, make("span", { textContent: label }), pick, field);
+  };
+  pick.addEventListener("input", () => change((field.value = pick.value.toUpperCase())));
+  field.addEventListener("input", () => change(field.value.trim()));
+  return make("div", { className: key === "lettering" ? "row lettering" : "row", title: label }, make("span", { textContent: label }), pick, field);
 }
 
-function lane(input: ColorInput): HTMLElement {
+function lane(input: Version): HTMLElement {
   const name = make("input", { className: "name", id: `name-${inputs.indexOf(input)}`, value: input.name, spellcheck: false, autocomplete: "off", maxLength: 24 });
   name.addEventListener("input", () => {
     input.name = name.value;
@@ -244,23 +265,28 @@ function lane(input: ColorInput): HTMLElement {
     (lanes.querySelector<HTMLElement>(".remove:not([hidden])") ?? $(".add")).focus();
   });
   remove.hidden = inputs.length === 1;
-  return make("fieldset", { className: "lane" }, make("div", { className: "label" }, make("label", { textContent: text.name, htmlFor: name.id }), remove), name, make("p", { className: "wrong" }), row(input, "paint", ""), ...(other ? [] : [row(input, "lettering", text.auto)]));
+  const rows = make("div", { className: "rows" }, ...input.paints.map((_, i) => row(input, i)));
+  if (team.some((t) => t.pack.config)) rows.append(row(input, "lettering"));
+  // columns keep many colors above the buttons
+  const count = rows.children.length;
+  if (count > 2) rows.classList.add(count > 4 ? "crowd" : "many");
+  return make("fieldset", { className: "lane" }, make("div", { className: "label" }, make("label", { textContent: text.name, htmlFor: name.id }), remove), name, make("p", { className: "wrong" }), rows);
 }
 
 function build() {
   // machines follow the fields even while another field still has a mistake
   slope.setColors(inputs.map((c) => (valid(c) ? parseColors([c])[0] : fleet[0])));
   slope.turn(angle);
-  $(".guide-color").textContent = other ? text.colorHint : text.colorHintReady;
   lanes.replaceChildren(...inputs.map(lane));
   layout();
   refresh();
 }
 
 $(".add").addEventListener("click", () => {
-  const used = new Set(inputs.map((c) => c.name.trim().toLowerCase()));
-  const free = Object.keys(COLORS).find((c) => !used.has(fromList(c).name.toLowerCase()));
-  inputs.push(free ? fromList(free) : { name: freeName(text.colorName("", "grey")), paint: "#7A8088" });
+  const last = inputs.at(-1)!;
+  const used = inputs.map((v) => v.paints[0].toUpperCase());
+  const paints = [LIST.find((c) => !used.includes(c)) ?? "#7A8088", ...last.paints.slice(1)];
+  inputs.push({ name: freeName(namesOf(paints)), paints });
   const from = shown;
   build();
   scroller.scrollLeft = scroller.scrollWidth;
@@ -292,38 +318,120 @@ scroller.addEventListener("pointerdown", (e) => {
   addEventListener("pointercancel", end);
 });
 
-// ---- marking the paint of other mods
+// ---- marking the paint
 
-// no real machine has this color, so marked parts are easy to spot
-const MARKED: PaintColor = { label: "", slug: "", color: [255, 45, 155], lettering: [255, 45, 155] };
+// no real machine has the pink, so marked parts are easy to spot
+const MARKERS: RGB[] = [[255, 45, 155], [0, 214, 230], [140, 235, 0], [150, 70, 255], [255, 225, 0], [0, 110, 255], [255, 130, 0], [0, 150, 110]];
+const MARKED: PaintColor = { label: "", slug: "", paints: MARKERS, lettering: [14, 14, 15] };
+
+/** how many paints there are to mark, and the one that clicks give out */
+let paints = 1;
+let brush = 0;
+/** whether the marks are still the ready-made ones */
+let ready = false;
+let undo: { plans: PaintPlan[]; paints: number; brush: number; ready: boolean }[] = [];
+
+const remember = () => {
+  undo.push({ plans: team.map((t) => t.kit.plan), paints, brush, ready });
+  // each step can hold a few megabytes
+  if (undo.length > 20) undo.shift();
+};
+const marks = (n: number) => team.some(({ kit: { plan } }) => plan.materials.some((m) => m.paint === n) || plan.cuts.some((c) => c.paint === n) || plan.textures.some((t) => t.regions.some((r) => r.paint === n)));
 
 function showMarks() {
   slope.clear();
   slope.setColors([MARKED]);
   slope.turn(angle);
-  const plan = other!.kit!.plan;
-  const any = plan.textures.length + plan.materials.length > 0;
-  $<HTMLButtonElement>(".next").disabled = !any;
-  $(".tip").textContent = !any ? text.clickHint : other!.ready ? text.markedReady : text.marked;
+  const filled = Array.from({ length: paints }, (_, n) => marks(n));
+  $<HTMLButtonElement>(".next").disabled = !filled.includes(true);
+  $<HTMLButtonElement>(".undo").disabled = !undo.length;
+  $(".tip").textContent = brush > 0 ? text.markedMore(brush + 1) : !filled[0] ? text.clickHint : ready ? text.markedReady : text.marked;
+  const more = make("button", { type: "button", className: "line more", textContent: text.addPaint, disabled: filled.includes(false) });
+  more.hidden = paints >= MAX_PAINTS;
+  more.addEventListener("click", () => {
+    remember();
+    brush = paints++;
+    showMarks();
+    $(".paints [aria-pressed=true]").focus();
+  });
+  const choices = filled.map((_, n) => {
+    const b = make("button", { type: "button", className: "brush", textContent: text.paintNr(n + 1) });
+    b.style.setProperty("--marker", hex(MARKERS[n]));
+    b.setAttribute("aria-pressed", String(n === brush));
+    b.addEventListener("click", () => {
+      brush = n;
+      showMarks();
+      $(".paints [aria-pressed=true]").focus();
+    });
+    return b;
+  });
+  $(".paints").replaceChildren(...(paints > 1 ? choices : []), more);
   draw();
 }
 
 function mark(x: number, y: number) {
-  const kit = other!.kit!;
-  const hit = slope.hit(x, y);
-  other!.ready = false;
-  if (!hit) {
+  const found = slope.hit(x, y);
+  if (!found) {
     $(".tip").textContent = text.notPaint;
     return;
   }
-  if (!hit.texture) kit.toggleFlat(hit.material);
-  else {
-    const img = kit.picture(hit.texture)!;
-    const old = kit.regions(hit.texture);
-    const left = removePatch(img, old, hit.x, hit.y);
-    const same = left.length === old.length && left.every((r, i) => r === old[i]);
-    kit.setRegions(hit.texture, same ? [...old, findRegion(img, hit.x, hit.y)] : left);
+  remember();
+  ready = false;
+  found.kit.mark(found.hit, brush);
+  showMarks();
+}
+
+$(".undo").addEventListener("click", () => {
+  const last = undo.pop();
+  if (!last) return;
+  team.forEach((t, i) => (t.kit.plan = last.plans[i]));
+  ({ paints, brush, ready } = last);
+  showMarks();
+});
+
+/** Leaves out paints nothing was marked with, so no color field stays without effect. */
+function dropEmptyPaints() {
+  const kept = Array.from({ length: paints }, (_, n) => n).filter(marks);
+  if (kept.length < paints) {
+    for (const { kit } of team) {
+      const { textures, materials, cuts } = kit.plan;
+      kit.plan = {
+        textures: textures.map((t) => ({ ...t, regions: t.regions.map((r) => ({ ...r, paint: kept.indexOf(r.paint) })) })),
+        materials: materials.map((m) => ({ ...m, paint: kept.indexOf(m.paint) })),
+        cuts: cuts.map((c) => ({ ...c, paint: kept.indexOf(c.paint) })),
+      };
+    }
+    for (const v of inputs) v.paints = kept.map((n) => v.paints[n] ?? another(v.paints));
+    paints = kept.length;
+    brush = 0;
+    undo = [];
   }
+  for (const v of inputs) {
+    v.paints.length = Math.min(v.paints.length, paints);
+    while (v.paints.length < paints) v.paints.push(another(v.paints));
+    rename(v);
+  }
+}
+
+const problem = (name: string, e: unknown) => {
+  const code = e instanceof ModError ? e.code : "unknown";
+  problems.append(make("p", {}, make("b", { textContent: name }), document.createTextNode(` ${text.errors[code]}`)));
+};
+
+/** Puts machines on the snow and marks the paint of those this tool knows. */
+function park(machines: (Opened & { machine: Machine })[]) {
+  const next = machines.map((m) => {
+    const kit = new MachineKit({ files: m.pack.files, model: m.machine.model, config: m.pack.config });
+    return { ...m, kit, ready: kit.markReady() };
+  });
+  slope.setKits(next.map((t) => ({ kit: t.kit, hitch: t.pack.config?.hitch })));
+  team = next;
+  ready = next.every((t) => t.ready);
+  paints = 1;
+  brush = 0;
+  undo = [];
+  angle = 0;
+  setState("panels");
   showMarks();
 }
 
@@ -332,24 +440,15 @@ async function choose(machine: Machine) {
   setState("loading");
   await new Promise((r) => setTimeout(r, 50));
   try {
-    const kit = new MachineKit({ files: other!.pack.files, model: machine.model });
-    slope.setKit(kit);
-    Object.assign(other!, { machine, kit, ready: kit.markReady(machine.model) });
-    angle = 0;
+    park([{ ...source!, machine }]);
   } catch (e) {
-    problems.append(make("p", {}, make("b", { textContent: machine.name }), document.createTextNode(` ${text.errors[e instanceof ModError ? e.code : "unknown"]}`)));
-    return setState(other!.pack.machines.length > 1 ? "machines" : "empty");
+    problem(machine.name, e);
+    setState(source!.pack.machines.length > 1 ? "machines" : "empty");
   }
-  startMarking();
-}
-
-function startMarking() {
-  setState("panels");
-  showMarks();
 }
 
 function showMachines() {
-  const { machines } = other!.pack;
+  const { machines } = source!.pack;
   $(".choices").replaceChildren(
     ...machines.map((m) => {
       const b = make("button", { type: "button", className: "line", textContent: m.name });
@@ -369,12 +468,14 @@ function showMachines() {
 $(".other").addEventListener("click", showMachines);
 $(".change").addEventListener("click", () => {
   const from = shown;
-  startMarking();
+  setState("panels");
+  showMarks();
   glide(from);
 });
 $(".next").addEventListener("click", () => {
   problems.replaceChildren();
   const from = shown;
+  dropEmptyPaints();
   slope.clear();
   setState("edit");
   build();
@@ -383,24 +484,6 @@ $(".next").addEventListener("click", () => {
 
 // ---- opening mods
 
-function openFile(name: string, zip: Uint8Array) {
-  let pack: Pack | null = null;
-  let why: unknown;
-  try {
-    pack = openPack(zip);
-  } catch (e) {
-    why = e;
-  }
-  if (pack && !findConfig(pack.files)) return { name, zip, pack };
-  try {
-    const mod = openMod(zip);
-    mods.set(mod.config.name, { zip, mod });
-  } catch (e) {
-    throw e instanceof ModError && e.code === "unsupported-mod" && why ? why : e;
-  }
-  return null;
-}
-
 async function open(files: File[]) {
   const state = document.body.dataset.state as State;
   if (!files.length || state === "loading" || state === "working") return;
@@ -408,35 +491,34 @@ async function open(files: File[]) {
   setState("loading");
   // lets the browser show the message before the heavy part
   await new Promise((r) => setTimeout(r, 50));
-  const found: NonNullable<typeof other>[] = [];
+  const found: Opened[] = [];
   for (const file of files) {
     try {
-      const pack = openFile(file.name, new Uint8Array(await file.arrayBuffer()));
-      if (pack) found.push(pack);
+      const zip = new Uint8Array(await file.arrayBuffer());
+      found.push({ name: file.name, zip, pack: openPack(zip) });
     } catch (e) {
-      const code = e instanceof ModError ? e.code : "unknown";
-      problems.append(make("p", {}, make("b", { textContent: file.name }), document.createTextNode(` ${text.errors[code]}`)));
+      problem(file.name, e);
     }
   }
-  // the ready-made pair goes together, any other mod is painted on its own
-  for (const p of mods.size ? found : found.slice(1)) {
-    problems.append(make("p", {}, make("b", { textContent: p.name }), document.createTextNode(` ${text.errors["one-pack"]}`)));
+  // a snowcat and its tiller go together, any other mod is painted on its own
+  const pair = new Map(team.filter((t) => t.pack.config).map((t) => [t.pack.config!.name, t as Opened]));
+  for (const f of found) if (f.pack.config) pair.set(f.pack.config.name, f);
+  const together = found.some((f) => f.pack.config);
+  for (const f of together ? found.filter((f) => !f.pack.config) : found.slice(1)) {
+    problems.append(make("p", {}, make("b", { textContent: f.name }), document.createTextNode(` ${text.errors["one-pack"]}`)));
   }
-  other = mods.size ? null : (found[0] ?? null);
-  document.body.toggleAttribute("data-pack", !!other);
-  if (other) return showMachines();
-  if (!mods.size) return setState("empty");
+  if (!found.length) return setState(state);
+  if (!together) {
+    source = found[0];
+    return showMachines();
+  }
   try {
-    slope.setMods([...mods.values()].map((m) => m.mod));
+    $(".other").hidden = true;
+    park([...pair.values()].map((o) => ({ name: o.name, zip: o.zip, pack: o.pack, machine: o.pack.machines[0] })));
   } catch (e) {
-    mods.clear();
-    slope.setMods([]);
-    problems.append(make("p", { textContent: text.errors[e instanceof ModError ? e.code : "unknown"] }));
-    return setState("empty");
+    problem(found[0].name, e);
+    setState(state);
   }
-  angle = 0;
-  setState("edit");
-  build();
 }
 
 if (location.protocol === "file:") document.body.dataset.local = "";
@@ -482,9 +564,8 @@ $(".make").addEventListener("click", () => {
   slope.turn(0);
   draw();
 
-  const zips = other ? [] : [...mods.values()].map((m) => m.zip);
   const colors = fleet;
-  const jobs = other ? 1 : zips.length;
+  const jobs = team.length;
   const steps = jobs * colors.length;
   const finished = colors.map(() => 0);
   const metres = colors.map(() => 0);
@@ -544,8 +625,7 @@ $(".make").addEventListener("click", () => {
       if (calm.matches) finish();
     }
   });
-  const job: Job = { zips, colors };
-  if (other) job.pack = { zip: other.zip, name: other.name, xml: other.machine!.xml, plan: other.kit!.plan };
+  const job: Job = { machines: team.map(({ zip, name, machine, kit }) => ({ zip, name, xml: machine.xml, plan: kit.plan })), colors };
   worker.postMessage(job);
 });
 

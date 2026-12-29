@@ -1,12 +1,13 @@
 import { Archive } from "./archive";
 import type { PaintColor } from "./colors";
-import type { RGB } from "./config";
+import { type ModConfig, MODS, type RGB } from "./config";
 import { ModError } from "./errors";
 import { resolvePath } from "./files";
 import { encodeDxt1, encodePng, isSticker, type Pixels, shrink } from "./image";
 import { bendTracks, decodeText, encodeText, fitCamera, readModel, readTexture, tryTexture } from "./model";
 import { titled, zipName } from "./names";
-import { applyPaint } from "./paint";
+import { applyPaint, refill } from "./paint";
+import { cutText } from "./panels";
 import { type PaintPlan, splitRegions } from "./pick";
 import { render } from "./render";
 
@@ -21,6 +22,8 @@ export interface Machine {
 export interface Pack {
   files: Archive;
   machines: Machine[];
+  /** for mods whose lettering this tool can recolor */
+  config?: ModConfig;
 }
 
 // marks files this tool made, so a finished zip is not taken for an original
@@ -88,13 +91,16 @@ export function openPack(zip: Uint8Array): Pack {
       if (!(e instanceof ModError)) throw e;
     }
   }
+  const config = MODS.find((m) => [`${m.vehicle}.i3d`, m.icon, ...Object.keys(m.paint), ...m.logos].every((f) => files.has(f)));
+  // recolor.py leaves the original files in its zips
+  if (config && !machines.some((m) => m.xml.toLowerCase() === `${config.vehicle}.xml`.toLowerCase())) throw new ModError("already-repainted");
   if (!machines.length) throw new ModError(ours ? "already-repainted" : "unsupported-mod");
   // packs reuse shop names for variants, and only the file name tells those apart
   const names = machines.map((m) => m.name);
   for (const m of machines) {
     if (names.filter((n) => n === m.name).length > 1) m.name += ` (${m.xml.split("/").at(-1)!.replace(/\.xml$/i, "")})`;
   }
-  return { files, machines };
+  return { files, machines, config };
 }
 
 const tag = (path: string, slug: string, ext?: string) => {
@@ -106,8 +112,7 @@ const anySlash = (path: string) => path.split("/").map(escaped).join("[\\\\/]+")
 const attr = (t: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*"([^"]*)"`).exec(t)?.[1];
 
 /** Points the model at the painted textures and gives plain materials their new color. */
-function paintModel(text: string, dir: string, textures: Map<string, string>, materials: Set<string>, color: RGB): string {
-  const value = color.map((c) => (c / 255).toFixed(4)).join(" ");
+function paintModel(text: string, dir: string, textures: Map<string, string>, materials: Map<string, RGB>): string {
   return text
     .replace(/<File\b[^>]*>/g, (t) => {
       const name = attr(t, "filename");
@@ -123,7 +128,9 @@ function paintModel(text: string, dir: string, textures: Map<string, string>, ma
       return t.replace(`"${name}"`, () => `"${name.slice(0, cut)}${painted}"`);
     })
     .replace(/<Material\b[^>]*>/g, (t) => {
-      if (!materials.has(attr(t, "materialId") ?? "")) return t;
+      const color = materials.get(attr(t, "materialId") ?? "");
+      if (!color) return t;
+      const value = color.map((c) => (c / 255).toFixed(4)).join(" ");
       const old = attr(t, "diffuseColor");
       if (old === undefined) return t.replace(/<Material\b/, `<Material diffuseColor="${value} 1"`);
       return t.replace(/(\sdiffuseColor\s*=\s*)"[^"]*"/, (_, lead) => `${lead}"${value} ${old.trim().split(/\s+/)[3] ?? 1}"`);
@@ -194,7 +201,7 @@ const withoutShopScripts = (desc: string, files: Archive) =>
 
 /** Makes one mod per color with just the chosen machine. They work next to each other and next to the original. */
 export function buildPack(
-  { files, machines }: Pack,
+  { files, machines, config }: Pack,
   xmlPath: string,
   plan: PaintPlan,
   colors: PaintColor[],
@@ -204,11 +211,11 @@ export function buildPack(
 ) {
   if (!colors.length) throw new ModError("no-colors");
   const machine = machines.find((m) => m.xml === xmlPath);
-  if (!machine || !(plan.textures.length + plan.materials.length)) throw new ModError("bad-model", "nothing to paint");
+  if (!machine || !(plan.textures.length + plan.materials.length + plan.cuts.length)) throw new ModError("bad-model", "nothing to paint");
   const own = machine.xml.split("/").at(-1)!.replace(/\.xml$/i, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const desc = readText(files.get("modDesc.xml"));
   const vehicle = readText(files.get(machine.xml));
-  const modelText = decodeText(files.get(machine.model));
+  const { text: modelText, added: cutMaterials } = cutText(decodeText(files.get(machine.model)), plan.cuts);
   const dir = machine.model.split("/").slice(0, -1).join("/");
   const items = shopItems(desc.text);
   const item = items.find((i) => i.xml && resolvePath("", i.xml).toLowerCase() === machine.xml.toLowerCase())!;
@@ -219,8 +226,10 @@ export function buildPack(
     if (!img) throw new ModError("bad-texture", path);
     return { path, layers: splitRegions(img, regions) };
   });
-  const model = bendTracks(readModel(files, machine.model));
-  const camera = fitCamera(model, /groom|fr(ae|ä|ai)s|tiller/i.test(machine.model + machine.name) ? 150 : 60);
+  const model = bendTracks(readModel({ has: (p) => files.has(p), get: (p) => (p === machine.model ? encodeText(modelText) : files.get(p)) }, machine.model));
+  const logos = (config?.logos ?? []).map((path) => ({ path, img: readTexture(files, path)! }));
+  const printed = new Map(Object.entries(config?.printed ?? {}).map(([f, boxes]) => [f.toLowerCase(), boxes]));
+  const camera = config?.camera ?? fitCamera(model, /groom|fr(ae|ä|ai)s|tiller/i.test(machine.model + machine.name) ? 150 : 60);
   const originals = new Map<string, Pixels | null>();
   const icon = item.icon ? tag(resolvePath("", item.icon), "", ".dds") : "";
   let drop: string[] | null = null;
@@ -231,16 +240,19 @@ export function buildPack(
     const xmlOut = tag(machine.xml, c.slug);
     const painted = new Map<string, Pixels>();
     const names = new Map<string, string>();
-    for (const { path, layers: l } of layers) {
-      const img = applyPaint(l, c.color, c.lettering, []);
+    const pictures = [
+      ...layers.map(({ path, layers: l }) => ({ path, img: applyPaint(l, c.paints, c.lettering, printed.get(path.toLowerCase()) ?? []) })),
+      ...logos.map(({ path, img }) => ({ path, img: refill(img, c.lettering) })),
+    ];
+    for (const { path, img } of pictures) {
       const to = tag(path, own + c.slug, ".png");
       painted.set(path.toLowerCase(), img);
       names.set(path.toLowerCase(), to.split("/").at(-1)!);
       added.set(to, encodePng(img));
     }
-    const plainColors = new Set(plan.materials);
+    const plainColors = new Map([...plan.materials.map(({ id, paint }) => [id, paint] as const), ...cutMaterials].map(([id, paint]) => [id, c.paints[paint]]));
     const modelOut = tag(machine.model, c.slug);
-    const painting = paintModel(modelText, dir, names, plainColors, c.color);
+    const painting = paintModel(modelText, dir, names, plainColors);
     added.set(modelOut, encodeText(painting));
 
     const slashes = new RegExp(anySlash(machine.model), "gi");
@@ -269,11 +281,11 @@ export function buildPack(
       const materials = new Map(
         [...model.materials].map(([id, m]) => {
           const img = m.texture && !m.glow ? original(m.texture) : null;
-          const color = plainColors.has(id) ? c.color.map((v) => v / 255) : m.color;
+          const color = plainColors.get(id)?.map((v) => v / 255) ?? m.color;
           return [id, { ...m, color, blended: m.blended || (!!img && isSticker(img)) }];
         }),
       );
-      added.set(iconOut, encodeDxt1(shrink(render({ ...model, materials }, texture, camera, 1024, true), 4)));
+      added.set(iconOut, encodeDxt1(shrink(render({ ...model, materials }, texture, camera, 1024, !config), 4)));
     }
     // from the last item to the first, so the positions stay right
     let text = desc.text;

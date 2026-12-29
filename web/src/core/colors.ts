@@ -9,14 +9,15 @@ export interface PaintColor {
   label: string;
   /** used in file names */
   slug: string;
-  color: RGB;
+  /** one color per paint of the machine */
+  paints: RGB[];
   lettering: RGB;
 }
 
 export interface ColorInput {
   name: string;
-  /** #RRGGBB, may be left out for built-in names */
-  paint?: string;
+  /** #RRGGBB per paint, may be left out for built-in names */
+  paints?: string[];
   /** #RRGGBB, picked by contrast when left out */
   lettering?: string;
 }
@@ -70,13 +71,13 @@ function toSlug(label: string): string {
 export function parseColors(inputs: ColorInput[]): PaintColor[] {
   if (!inputs.length) throw new ModError("no-colors");
   const seen = new Set<string>();
-  return inputs.map(({ name, paint, lettering }) => {
+  return inputs.map(({ name, paints, lettering }) => {
     const label = name.trim().normalize("NFC").replace(/\p{L}+/gu, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
     const slug = toSlug(label);
     if (!/^\p{L}[\p{L}\p{N} ]*$/u.test(label) || !slug) throw new ModError("bad-name", name);
     if (seen.has(slug)) throw new ModError("duplicate-color", label);
     seen.add(slug);
-    const color = hex(paint ?? (Object.hasOwn(COLORS, slug) ? COLORS[slug] : name));
-    return { label, slug, color, lettering: lettering ? hex(lettering) : letteringFor(color) };
+    const colors = (paints ?? [Object.hasOwn(COLORS, slug) ? COLORS[slug] : name]).map(hex);
+    return { label, slug, paints: colors, lettering: lettering ? hex(lettering) : letteringFor(colors[0]) };
   });
 }

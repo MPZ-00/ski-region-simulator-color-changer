@@ -78,6 +78,23 @@ export class Archive implements Files {
       }
       at = next;
     }
+    this.enter();
+  }
+
+  /** Some downloads wrap the mod in a folder. The game needs it at the top. */
+  private enter() {
+    if (this.entries.has("moddesc.xml")) return;
+    const inner = [...this.entries.keys()].filter((k) => k.endsWith("/moddesc.xml"));
+    if (inner.length !== 1) return;
+    const root = inner[0].slice(0, -"moddesc.xml".length);
+    const depth = root.split("/").length - 1;
+    for (const [key, e] of [...this.entries]) {
+      this.entries.delete(key);
+      if (!key.startsWith(root)) continue;
+      let from = 0;
+      for (let n = 0; n < depth; from++) if (e.name[from] === 47 || e.name[from] === 92) n++;
+      this.entries.set(key.slice(root.length), { ...e, path: e.path.split("/").slice(depth).join("/"), name: e.name.subarray(from) });
+    }
   }
 
   has(path: string): boolean {

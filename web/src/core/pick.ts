@@ -1,6 +1,8 @@
 import type { RGB } from "./config";
 import type { Pixels } from "./image";
 import { grow, type PaintLayers } from "./paint";
+import type { Cut } from "./panels";
+import { partMask } from "./parts";
 
 /** One clicked paint: its color and the texels it covers. */
 export interface Region {
@@ -8,13 +10,17 @@ export interface Region {
   /** colored paint is found by hue; grey, white and black only by their borders */
   strong: boolean;
   mask: Uint8Array;
+  /** which of the machine's paints it gets */
+  paint: number;
 }
 
 /** What the user marked as paint on one machine. */
 export interface PaintPlan {
   textures: { path: string; regions: Region[] }[];
   /** materials that are a plain color without a texture */
-  materials: string[];
+  materials: { id: string; paint: number }[];
+  /** parts of plain surfaces with a paint of their own */
+  cuts: Cut[];
 }
 
 const clamp = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -72,7 +78,7 @@ function typical({ data }: Pixels, mask: Uint8Array): RGB {
   return lists[0].length ? (lists.map(median) as RGB) : [data[0], data[1], data[2]];
 }
 
-export function findRegion(img: Pixels, x: number, y: number): Region {
+export function findRegion(img: Pixels, x: number, y: number, paint = 0): Region {
   const { width, height, data } = img;
   const near: number[][] = [[], [], []];
   for (let dy = -2; dy <= 2; dy++) {
@@ -93,7 +99,7 @@ export function findRegion(img: Pixels, x: number, y: number): Region {
     const base = typical(img, sure);
     const mask = new Uint8Array(width * height);
     for (let i = 0; i < mask.length; i++) if (share(i, base) > 0) mask[i] = 1;
-    return { base, strong: true, mask };
+    return { base, strong: true, mask, paint };
   }
 
   const light = luma(...clicked);
@@ -118,19 +124,39 @@ export function findRegion(img: Pixels, x: number, y: number): Region {
       }
     }
   }
-  return { base, strong: false, mask };
+  return { base, strong: false, mask, paint };
 }
 
-/** Takes the clicked patch out again. Returns the regions that are left. */
-export function removePatch(img: Pixels, regions: Region[], x: number, y: number): Region[] {
+/**
+ * What a click on a texel does: unmarked paint gets marked, a part with another paint moves over,
+ * and a patch that already has this paint is taken out again.
+ */
+export function clickPaint(img: Pixels, pieces: Parameters<typeof partMask>[1], regions: Region[], x: number, y: number, paint: number): Region[] {
   const start = y * img.width + x;
-  return regions.flatMap((r) => {
-    if (!r.mask[start]) return [r];
-    if (!r.strong) return [];
-    const patch = flood(img.width, img.height, start, (_, to) => !!r.mask[to]);
-    const mask = r.mask.map((m, i) => (patch[i] ? 0 : m));
-    return mask.includes(1) ? [{ ...r, mask }] : [];
-  });
+  const hit = regions.find((r) => r.mask[start]);
+  const without = (r: Region, taken: Uint8Array) => ({ ...r, mask: r.mask.map((m, i) => (taken[i] ? 0 : m)) });
+  if (!hit) {
+    const found = findRegion(img, x, y, paint);
+    for (const r of regions) for (let i = 0; i < found.mask.length; i++) if (r.mask[i]) found.mask[i] = 0;
+    found.mask[start] = 1;
+    return tidy([...regions, found]);
+  }
+  const part = partMask(img, pieces, hit.mask, x, y);
+  const taken = hit.paint === paint ? flood(img.width, img.height, start, (_, to) => !!part[to]) : part;
+  const rest = regions.map((r) => (r === hit ? without(hit, taken) : r));
+  return tidy(hit.paint === paint ? rest : [...rest, { ...hit, mask: taken, paint }]);
+}
+
+/** Joins pieces of the same paint again and drops empty ones, or every click would add another mask. */
+function tidy(regions: Region[]): Region[] {
+  const out: Region[] = [];
+  for (const r of regions) {
+    if (!r.mask.includes(1)) continue;
+    const twin = out.findIndex((o) => o.paint === r.paint && o.strong === r.strong && o.base.join() === r.base.join());
+    if (twin < 0) out.push(r);
+    else out[twin] = { ...r, mask: r.mask.map((m, i) => m | out[twin].mask[i]) };
+  }
+  return out;
 }
 
 /** Separates the marked paint from everything else, ready for any new color. */
@@ -138,9 +164,10 @@ export function splitRegions(img: Pixels, regions: Region[]): PaintLayers {
   const { data } = img;
   const count = img.width * img.height;
   const amount = new Float32Array(count);
+  const slot = new Uint8Array(count);
   const rest = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) for (let c = 0; c < 3; c++) rest[i * 3 + c] = data[i * 4 + c];
-  for (const { base, strong, mask } of regions) {
+  for (const { base, strong, mask, paint } of regions) {
     if (mask.length !== count) continue;
     const light = luma(...base);
     if (strong) {
@@ -157,11 +184,12 @@ export function splitRegions(img: Pixels, regions: Region[]): PaintLayers {
       const [r, g, b] = [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]];
       const a = strong ? strongShare(r, g, b, base) : clamp(luma(r, g, b) / light);
       amount[i] = a;
+      slot[i] = paint;
       for (let c = 0; c < 3; c++) rest[i * 3 + c] = Math.max(data[i * 4 + c] - a * base[c], 0);
       // what is left of the old paint is noise and highlights, both without color
       const grey = luma(rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]);
       if (a > 0.3 || strong) rest[i * 3] = rest[i * 3 + 1] = rest[i * 3 + 2] = grey;
     }
   }
-  return { img, amount, rest };
+  return { img, amount, slot, rest };
 }

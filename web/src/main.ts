@@ -345,6 +345,7 @@ function showMarks() {
   const filled = Array.from({ length: paints }, (_, n) => marks(n));
   $<HTMLButtonElement>(".next").disabled = !filled.includes(true);
   $<HTMLButtonElement>(".undo").disabled = !undo.length;
+  $<HTMLButtonElement>(".clear").disabled = !filled.includes(true);
   $(".tip").textContent = brush > 0 ? text.markedMore(brush + 1) : !filled[0] ? text.clickHint : ready ? text.markedReady : text.marked;
   const more = make("button", { type: "button", className: "line more", textContent: text.addPaint, disabled: filled.includes(false) });
   more.hidden = paints >= MAX_PAINTS;
@@ -387,6 +388,16 @@ $(".undo").addEventListener("click", () => {
   team.forEach((t, i) => (t.kit.plan = last.plans[i]));
   ({ paints, brush, ready } = last);
   showMarks();
+});
+
+$(".clear").addEventListener("click", () => {
+  remember();
+  for (const { kit } of team) kit.plan = { textures: [], materials: [], cuts: [] };
+  paints = 1;
+  brush = 0;
+  ready = false;
+  showMarks();
+  $(".undo").focus();
 });
 
 /** Leaves out paints nothing was marked with, so no color field stays without effect. */

@@ -176,6 +176,8 @@ footer button { pointer-events: auto; }
   h1 { font-size: 36px; }
   .daytime { right: 20px; top: 14px; gap: 14px; }
   .hint, .count { display: none; }
+  .panels div { flex-wrap: wrap; gap: 8px 20px; }
+  .panels .next { width: 100%; }
   .many { display: block; }
   .many .row { grid-template-columns: minmax(76px, max-content) 34px 8ch; min-height: 33px; }
   .many input[type="color"] { height: 25px; }

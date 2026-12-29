@@ -277,11 +277,15 @@ export class MachineKit {
       const old = this.cuts.find((c) => c.shape === shape && c.faces.includes(face));
       if (old || (base !== undefined && base !== paint)) {
         const same = (id: string) => (texture ? this.model.materials.get(id)?.texture?.toLowerCase() === key : id === material);
-        const part = partAt(this.model, same, shape, face);
+        const paintOf = new Map(this.cuts.flatMap((c) => c.faces.map((f) => [`${c.shape}/${f}`, c.paint] as const)));
+        // only what looks the same now changes together
+        const moved = partAt(this.model, same, shape, face)
+          .map((p) => ({ ...p, faces: p.faces.filter((f) => paintOf.get(`${p.shape}/${f}`) === old?.paint) }))
+          .filter((p) => p.faces.length);
+        const gone = new Set(moved.flatMap((p) => p.faces.map((f) => `${p.shape}/${f}`)));
+        const rest = this.cuts.map((c) => ({ ...c, faces: c.faces.filter((f) => !gone.has(`${c.shape}/${f}`)) })).filter((c) => c.faces.length);
         // a part that is cut out already goes back to its surface, unless it gets a third paint
-        const faces = part.faces.filter((f) => this.cuts.some((c) => c.shape === shape && c.faces.includes(f)) === !!old);
-        const rest = this.cuts.map((c) => (c.shape === shape ? { ...c, faces: c.faces.filter((f) => !faces.includes(f)) } : c)).filter((c) => c.faces.length);
-        this.cuts = old && (old.paint === paint || base === paint) ? rest : [...rest, { ...part, faces, paint }];
+        this.cuts = old && (old.paint === paint || base === paint) ? rest : [...rest, ...moved.map((p) => ({ ...p, paint }))];
         this.assemble();
         return;
       }

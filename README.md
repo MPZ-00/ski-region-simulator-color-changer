@@ -23,7 +23,7 @@ npm run build
 The finished page is `web/dist/color-changer.html`.
 
 ### Marking the paint
-Click a part of the machine and it turns pink. A second click takes it out again. The pink is only a marker, you choose the real colors in the next step. If a mod holds several machines, you pick one first.
+Click a part of the machine and it turns pink. A second click takes it out again. The pink is only a marker, you choose the real colors in the next step. Zoom in with + and −, the mouse wheel or two fingers. If a mod holds several machines, you pick one first.
 
 The paint is already marked on the PistenBully 600 Polar (Level Red with its tiller, and SCR), the PistenBully 400 4F (also ParkPro), the Formatic 350 and all versions of the Prinoth New Leitwolf. It does not matter what color they have. You can still add or remove parts.
 

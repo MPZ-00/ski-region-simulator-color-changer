@@ -1,4 +1,4 @@
-import type { Item, Material, Model, Shape } from "./model";
+import type { Item, Material, Matrix, Model, Shape } from "./model";
 import { groups } from "./parts";
 
 /** Faces of a plain colored surface that get their own paint. They become a material of their own in the model file. */
@@ -12,6 +12,10 @@ export interface Cut {
 
 /** bends sharper than this, such as the gap between cab and hood, separate two panels */
 const SHARP = Math.cos((50 * Math.PI) / 180);
+/** a smaller share of the surface is no panel of its own */
+const CRUMB = 0.08;
+/** the same for one inside of its neighbor, like the wall behind the seats */
+const INNER = 0.15;
 const minus = (a: number[], b: number[]) => a.map((v, i) => v - b[i]);
 
 const surface = (shape: Shape, [first, count]: [number, number]) => {
@@ -24,21 +28,53 @@ const surface = (shape: Shape, [first, count]: [number, number]) => {
   return sum;
 };
 
+export type Piece = Omit<Cut, "paint">;
+
+const centers = (shape: Shape, faces: number[], m: Matrix) =>
+  faces.map((f) => {
+    const p = [0, 1, 2].map((a) => [0, 1, 2].reduce((sum, k) => sum + shape.positions[shape.triangles[f * 3 + k] * 3 + a], 0) / 3);
+    return [0, 4, 8].map((r) => m[r] * p[0] + m[r + 1] * p[1] + m[r + 2] * p[2] + m[r + 3]);
+  });
+const range = (first: number, count: number) => Array.from({ length: Math.floor(count / 3) }, (_, i) => first / 3 + i);
+
 /**
  * The part of a plain surface that a face belongs to. A surface made of several pieces changes piece by piece.
- * Only a body that is one big piece gets divided along its edges.
+ * Only a body that is one big piece gets divided along its edges, and its panels take the small pieces next to them along.
  */
-export function partAt(model: Model, same: (material: string) => boolean, id: string, face: number): Omit<Cut, "paint"> {
+export function partAt(model: Model, same: (material: string) => boolean, id: string, face: number): Piece[] {
   const shape = model.shapes.get(id)!;
   const subset = shape.subsets.findIndex(([first, count]) => face * 3 >= first && face * 3 < first + count);
-  let all = 0;
-  for (const item of model.items) {
+  const pieces = model.items.flatMap((item) => {
     const s = model.shapes.get(item.shapeId)!;
-    s.subsets.forEach((range, j) => same(item.materialIds[Math.min(j, item.materialIds.length - 1)]) && (all += surface(s, range)));
-  }
-  const [first, count] = shape.subsets[subset];
-  const body = surface(shape, shape.subsets[subset]) > 0.6 * all;
-  return { shape: id, subset, faces: body ? panelAt(shape, subset, face) : Array.from({ length: Math.floor(count / 3) }, (_, i) => first / 3 + i) };
+    return s.subsets.flatMap((part, j) => (same(item.materialIds[Math.min(j, item.materialIds.length - 1)]) ? [{ item, shape: s, subset: j, size: surface(s, part) }] : []));
+  });
+  const all = pieces.reduce((sum, p) => sum + p.size, 0);
+  const whole = { shape: id, subset, faces: range(...shape.subsets[subset]) };
+  if (surface(shape, shape.subsets[subset]) <= 0.6 * all) return [whole];
+
+  const panel = { ...whole, faces: panelAt(shape, subset, face) };
+  const mine = new Set(panel.faces);
+  const at = centers(shape, whole.faces, pieces.find((p) => p.shape === shape)!.item.matrix);
+  const taken = new Set([`${id}/${subset}`]);
+  const along = pieces.flatMap((p): Piece[] => {
+    const key = `${p.item.shapeId}/${p.subset}`;
+    if (taken.has(key) || p.size > 0.08 * all) return [];
+    taken.add(key);
+    const faces = range(...p.shape.subsets[p.subset]);
+    // a sample is enough to tell which panel is next to it
+    const some = centers(p.shape, faces.filter((_, i) => i % Math.ceil(faces.length / 100) === 0), p.item.matrix);
+    let votes = 0;
+    for (const c of some) {
+      let [best, gap] = [0, Infinity];
+      at.forEach((q, i) => {
+        const d = Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]);
+        if (d < gap) [best, gap] = [i, d];
+      });
+      votes += mine.has(whole.faces[best]) ? 1 : -1;
+    }
+    return votes > 0 ? [{ shape: p.item.shapeId, subset: p.subset, faces }] : [];
+  });
+  return [panel, ...along];
 }
 
 /** The panel a face belongs to, together with its mirror image on the other side. */
@@ -81,6 +117,18 @@ export function panelAt(shape: Shape, subset: number, face: number): number[] {
     area.forEach((a, f) => out.set(find(f), (out.get(find(f)) ?? 0) + a));
     return out;
   };
+  const box = (id: number) => {
+    const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+    places.forEach((p, f) => {
+      if (find(f) !== id) return;
+      for (const q of p) q.forEach((v, a) => ([low[a], high[a]] = [Math.min(low[a], v), Math.max(high[a], v)]));
+    });
+    return [low, high];
+  };
+  const inside = (id: number, other: number) => {
+    const [[low, high], [from, to]] = [box(id), box(other)];
+    return low.every((v, a) => v > from[a] - 0.01 && high[a] < to[a] + 0.01);
+  };
   for (let again = true; again; ) {
     again = false;
     const size = sizes();
@@ -96,15 +144,15 @@ export function panelAt(shape: Shape, subset: number, face: number): number[] {
       }
     }
     for (const [crumb, near] of [...touching].sort((a, b) => size.get(a[0])! - size.get(b[0])!)) {
-      if (find(crumb) !== crumb || size.get(crumb)! > whole * 0.08) continue;
+      if (find(crumb) !== crumb || size.get(crumb)! > whole * INNER) continue;
       const [best] = [...near].sort((a, b) => b[1] - a[1])[0];
-      if (find(best) === crumb) continue;
+      if (find(best) === crumb || (size.get(crumb)! > whole * CRUMB && !inside(crumb, find(best)))) continue;
       join(crumb, best);
       again = true;
     }
   }
   const size = sizes();
-  const isPanel = (f: number) => size.get(find(f))! > whole * 0.08;
+  const isPanel = (f: number) => size.get(find(f))! > whole * CRUMB;
   const solid = middle.map((_, f) => f).filter(isPanel);
   if (solid.length) {
     const loose = new Map<number, number[]>();

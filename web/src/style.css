@@ -125,6 +125,13 @@ footer button { pointer-events: auto; }
 .choices { columns: 3 260px; column-gap: 32px; width: 100%; overflow-y: auto; }
 .choices button { display: block; width: 100%; text-align: left; font-weight: 700; break-inside: avoid; }
 .panels { pointer-events: none; }
+.panels .zoom { position: fixed; right: 40px; top: 120px; flex-direction: column; gap: 8px; }
+.zoom button { width: 44px; height: 44px; padding: 0; border: 2px solid var(--ink); background: var(--snow); font: 700 28px/1 var(--big); }
+.zoom button:disabled { opacity: 0.45; cursor: default; }
+.zoomed .panels h2 { display: none; }
+/* the enlarged machine reaches behind the text */
+.zoomed header { left: 0; right: 0; top: 0; padding: 18px 40px 4px; background: var(--snow); pointer-events: auto; }
+.zoomed .panels { left: 0; right: 0; bottom: 0; padding: 16px 40px 24px; background: var(--snow); }
 .panels div { display: flex; align-items: center; gap: 28px; }
 .panels button { pointer-events: auto; }
 .panels .paints { flex-wrap: wrap; gap: 6px 22px; }
@@ -184,6 +191,9 @@ footer button { pointer-events: auto; }
   footer { left: 20px; right: 20px; bottom: 20px; justify-content: space-between; }
   .drop { padding: 20px; }
   .machines, .panels { left: 20px; right: 20px; bottom: 20px; }
+  .zoomed .panels { left: 0; right: 0; bottom: 0; padding: 12px 20px 20px; }
+  .zoomed header { padding: 20px 20px 2px; }
+  .panels .zoom { right: 20px; top: 136px; gap: 8px; }
   .choices { columns: 1; }
   .loading { left: 20px; bottom: 20px; }
   .working { left: 20px; right: 20px; bottom: 20px; }

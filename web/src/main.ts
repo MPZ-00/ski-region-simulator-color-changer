@@ -25,6 +25,7 @@ type State = "empty" | "loading" | "machines" | "panels" | "edit" | "working" | 
 const STEPS: Record<State, string> = { empty: "open", loading: "open", machines: "open", panels: "mark", edit: "color", working: "save", done: "save" };
 function setState(s: State) {
   document.body.dataset.state = s;
+  setZoom(1, 0, 0);
   for (const node of document.querySelectorAll<HTMLElement>("[data-step]")) {
     if (node.dataset.step === STEPS[s]) node.setAttribute("aria-current", "step");
     else node.removeAttribute("aria-current");
@@ -47,6 +48,8 @@ for (const node of document.querySelectorAll<HTMLElement>("[data-text]")) {
 }
 
 document.documentElement.lang = language;
+$(".zoom-in").ariaLabel = text.zoomIn;
+$(".zoom-out").ariaLabel = text.zoomOut;
 document.title = text.page;
 if (language === "de") $<HTMLAnchorElement>("[data-text=legal]").href += "#de";
 $(".languages").append(
@@ -294,21 +297,72 @@ $(".add").addEventListener("click", () => {
   lanes.querySelector<HTMLInputElement>(".lane:last-child .name")!.select();
 });
 
+// ---- a closer look
+
+const MAX_ZOOM = 6;
+function setZoom(zoom: number, x: number, y: number) {
+  const within = (v: number, size: number) => Math.min(Math.max(v, 0), size - size / zoom);
+  slope.lens = { zoom, x: within(x, innerWidth), y: within(y, innerHeight) };
+  document.body.classList.toggle("zoomed", zoom > 1);
+  $<HTMLButtonElement>(".zoom-out").disabled = zoom <= 1;
+  $<HTMLButtonElement>(".zoom-in").disabled = zoom >= MAX_ZOOM;
+}
+/** Zooms so that what was under one point of the window ends up under another. */
+function zoomBy(factor: number, from: { x: number; y: number }, to = from) {
+  const { zoom, x, y } = slope.lens;
+  const next = Math.min(Math.max(zoom * factor, 1), MAX_ZOOM);
+  setZoom(next, x + from.x / zoom - to.x / next, y + from.y / zoom - to.y / next);
+  draw();
+}
+// the machine stands in the upper part of the window
+const machineAt = () => ({ x: innerWidth / 2, y: innerHeight * 0.36 });
+$(".zoom-in").addEventListener("click", () => zoomBy(1.5, machineAt()));
+$(".zoom-out").addEventListener("click", () => zoomBy(1 / 1.5, machineAt()));
+addEventListener(
+  "wheel",
+  (e) => {
+    if (!usesMachine()) return;
+    e.preventDefault();
+    const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : 1);
+    // a pinch on a trackpad arrives as a wheel with small steps
+    zoomBy(Math.exp(-pixels * (e.ctrlKey ? 0.01 : 0.0018)), { x: e.clientX, y: e.clientY });
+  },
+  { passive: false },
+);
+
 // ---- turning the machines
 
 let angle = 0;
 const usesMachine = () => document.body.dataset.state === "panels";
+/** fingers on the machine, two of them zoom instead of turning it */
+const fingers = new Map<number, { x: number; y: number }>();
+let pinched = false;
 scroller.addEventListener("pointerdown", (e) => {
   if ((e.target as Element).closest(".lane") || e.button !== 0) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  pinched = fingers.size > 1;
   const start = { x: e.clientX, angle };
   const move = (m: PointerEvent) => {
+    if (m.pointerId !== e.pointerId) return;
+    if (pinched && usesMachine()) {
+      const other = [...fingers].find(([id]) => id !== m.pointerId)?.[1];
+      const old = fingers.get(m.pointerId)!;
+      const now = { x: m.clientX, y: m.clientY };
+      fingers.set(m.pointerId, now);
+      if (!other) return;
+      const middle = (p: typeof now) => ({ x: (p.x + other.x) / 2, y: (p.y + other.y) / 2 });
+      const apart = (p: typeof now) => Math.max(Math.hypot(p.x - other.x, p.y - other.y), 20);
+      return zoomBy(apart(now) / apart(old), middle(old), middle(now));
+    }
     if (usesMachine() && Math.abs(m.clientX - start.x) < 5) return;
     angle = start.angle + (m.clientX - start.x) * 0.008;
     slope.turn(angle);
     slope.render();
   };
   const end = (u: PointerEvent) => {
-    if (usesMachine() && u.type === "pointerup" && Math.hypot(u.clientX - start.x, u.clientY - e.clientY) < 5) mark(u.clientX, u.clientY);
+    if (u.pointerId !== e.pointerId) return;
+    fingers.delete(e.pointerId);
+    if (usesMachine() && !pinched && u.type === "pointerup" && Math.hypot(u.clientX - start.x, u.clientY - e.clientY) < 5) mark(u.clientX, u.clientY);
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", end);
     removeEventListener("pointercancel", end);

@@ -85,6 +85,8 @@ export class Slope {
   private readonly angle = { value: 0 };
   private view = { first: 0, run: 0 };
   private size = "";
+  /** the piece of the picture that fills the window, in pixels */
+  lens = { zoom: 1, x: 0, y: 0 };
   private readonly glow = new THREE.SpriteMaterial({ map: glowTexture(), color: "#fff0c9", blending: THREE.AdditiveBlending, depthWrite: false, visible: false });
   private readonly sky = new THREE.HemisphereLight();
   private readonly sun = new THREE.DirectionalLight();
@@ -242,6 +244,9 @@ export class Slope {
     this.camera.position.multiplyScalar(distance).add(target);
     this.camera.aspect = width / height;
     this.camera.lookAt(target);
+    const { zoom, x, y } = this.lens;
+    if (zoom > 1) this.camera.setViewOffset(width, height, x, y, width / zoom, height / zoom);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     const fog = this.scene.fog as THREE.Fog;

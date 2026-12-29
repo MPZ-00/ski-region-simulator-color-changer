@@ -19,11 +19,19 @@ const body = (id: string) => id === "7";
 describe("panels", () => {
   const model = read(file(SUBSETS));
   it("stops at sharp edges and takes both sides", () => {
-    expect(partAt(model, body, "1", 0).faces).toEqual([0, 1]);
-    expect(partAt(model, body, "1", 2).faces).toEqual([2, 3, 4, 5]);
+    expect(partAt(model, body, "1", 0)[0].faces).toEqual([0, 1]);
+    expect(partAt(model, body, "1", 2)[0].faces).toEqual([2, 3, 4, 5]);
   });
   it("takes a whole piece if the surface has several", () => {
-    expect(partAt(model, () => true, "1", 0).faces).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(partAt(model, () => true, "1", 0)[0].faces).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+  it("takes a small piece along with the panel next to it, but not the other way round", () => {
+    const step = `<IndexedTriangleSet name="step" shapeId="2"><Vertices count="3"><v p="0 0 0"/><v p="0 0.2 0"/><v p="0 0 0.2"/></Vertices><Triangles count="1"><t vi="0 1 2"/></Triangles></IndexedTriangleSet></Shapes>`;
+    const text = file(SUBSETS).replace("</Shapes>", step).replace("</Scene>", '<Shape name="step" shapeId="2" nodeId="3" translation="1.1 0.1 1" materialIds="7"/></Scene>');
+    const parts = (face: number, id = "1") => partAt(read(text), body, id, face).map((p) => [p.shape, p.faces]);
+    expect(parts(2)).toEqual([["1", [2, 3, 4, 5]], ["2", [0]]]);
+    expect(parts(0)).toEqual([["1", [0, 1]]]);
+    expect(parts(0, "2")).toEqual([["2", [0]]]);
   });
   it.each([["with", SUBSETS], ["without", ""]])("writes the same cuts it shows, %s a subset table", (_, subsets) => {
     const walls: Cut = { shape: "1", subset: 0, faces: [2, 3, 4, 5], paint: 1 };

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { Archive } from "../src/core/archive";
 import { describe as describeColor, parseColors } from "../src/core/colors";
 import { ModError } from "../src/core/errors";
-import { decodeDds, decodePng, encodePng, type Pixels } from "../src/core/image";
+import { decodeDds, decodePng, encodeDxt1, encodePng, type Pixels } from "../src/core/image";
+import { readTexture } from "../src/core/model";
 import { zipName } from "../src/core/names";
 import { buildPack, openPack, type Pack } from "../src/core/pack";
 import { applyPaint } from "../src/core/paint";
@@ -114,6 +115,15 @@ describe("plain DDS", () => {
     expect([...decodeDds(make([0xff, 0xff00, 0xff0000, 0xff000000])).data]).toEqual([1, 2, 3, 4]);
     expect(code(() => decodeDds(make([0xf, 0xf0, 0xf00, 0])))).toBe("bad-texture");
     expect(code(() => decodeDds(make([0xff, 0xff00, 0xff0000, 0]).subarray(0, 130)))).toBe("bad-texture");
+  });
+});
+
+describe("doubled textures", () => {
+  it("takes the DDS like the game does, whatever the model names", () => {
+    const [red, black] = [halves([200, 0, 0], [200, 0, 0]), halves([0, 0, 0], [0, 0, 0])];
+    const files = new Archive(zipSync({ "a.png": encodePng(red), "a.dds": encodeDxt1(black), "b.png": encodePng(red) }));
+    for (const name of ["a.png", "a.tex", "a.dds"]) expect(at(readTexture(files, name)!, 5, 5)).toEqual([0, 0, 0]);
+    expect(at(readTexture(files, "b.tex")!, 5, 5)).toEqual([200, 0, 0]);
   });
 });
 

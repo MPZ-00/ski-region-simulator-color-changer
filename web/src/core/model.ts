@@ -169,10 +169,10 @@ export function readModel(files: Files, path: string): Model {
   return { materials, shapes, items };
 }
 
-/** Models may name a .png while the mod ships a .dds or .tex, the game accepts any of them. */
+/** Models may name a .png while the mod ships a .dds or .tex. If there are several, the game takes the .dds, whatever the model says. */
 export function readTexture(files: Files, path: string): Pixels | null {
   const dot = path.lastIndexOf(".");
-  for (const ext of [path.slice(dot), ".png", ".dds", ".tex"]) {
+  for (const ext of [".dds", path.slice(dot), ".png", ".tex"]) {
     const candidate = path.slice(0, dot) + ext;
     if (!files.has(candidate)) continue;
     const bytes = files.get(candidate);

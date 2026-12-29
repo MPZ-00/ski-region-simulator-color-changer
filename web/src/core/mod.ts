@@ -1,6 +1,6 @@
 import { zipSync, type Zippable } from "fflate";
 import type { PaintColor } from "./colors";
-import { type ModConfig, MODS } from "./config";
+import { type ModConfig, MODS, type RGB } from "./config";
 import { ModError } from "./errors";
 import { type Files, ModFiles, unzip } from "./files";
 import { decodePng, encodeDxt1, encodePng, type Pixels, shrink } from "./image";
@@ -29,9 +29,18 @@ function tag(path: string, slug: string): string {
   return `${path.slice(0, dot)}_${slug}${path.slice(dot)}`;
 }
 
-/** Finds the ready-made settings for a mod. Related mods share the model path, so the painted files have to match too. */
+function isBlue(png: Uint8Array, blue: RGB): boolean {
+  const { amount } = splitPaint(decodePng(png), blue);
+  return amount.reduce((n, a) => n + (a > 0.5 ? 1 : 0), 0) > amount.length * 0.01;
+}
+
+/** Finds the ready-made settings for a mod. Red or white versions use the same file names, so the paint has to be blue too. */
 export const findConfig = (files: Files) =>
-  MODS.find((m) => [`${m.vehicle}.i3d`, `${m.vehicle}.xml`, m.icon, ...Object.keys(m.paint), ...m.logos].every((f) => files.has(f)));
+  MODS.find(
+    (m) =>
+      [`${m.vehicle}.i3d`, `${m.vehicle}.xml`, m.icon, ...Object.keys(m.paint), ...m.logos].every((f) => files.has(f)) &&
+      Object.entries(m.paint).every(([f, blue]) => isBlue(files.get(f), blue)),
+  );
 
 /** Opens a zip and matches it to the supported mods by content, not by file name. */
 export function openMod(zip: Uint8Array): LoadedMod {

@@ -55,6 +55,8 @@ def repaint(path, blue, color, lettering, printed):
     # bluish steel and lamp glass are pale, paint is saturated
     amount *= ((gap / np.maximum(px[..., 2], 1) - 0.3) / 0.15).clip(0, 1)
     amount[amount < 0.12] = 0
+    if (amount > 0.5).mean() < 0.01:
+        raise SystemExit(f"{path.name} is not painted blue, use the browser page for this version")
     rest = (px - amount[..., None] * blue).clip(0)
 
     # compression left color noise around the paint; warm parts (lamps, stickers) stay

@@ -197,6 +197,31 @@ describe("icons", () => {
     };
     expect([middle(["front", "back"]), middle(["back", "front"]), middle(["back", "front"], -1)]).toEqual(["front", "front", "front"]);
   });
+
+  it("leaves out erased spots like the game", () => {
+    const shown = (alpha: number, blended = false) => {
+      const triangle = (z: number) => ({
+        positions: Float64Array.from([-1, -1, z, 1, -1, z, 0, 1, z]),
+        normals: Float64Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        uvs: new Float64Array(6),
+        triangles: Uint32Array.from([0, 1, 2]),
+        subsets: [[0, 3]] as [number, number][],
+      });
+      const base = { name: "m", glow: false, glowTexture: null, track: null };
+      const model = {
+        materials: new Map([
+          ["old", { ...base, color: [1, 1, 1], texture: "old.png", flat: false, blended }],
+          ["new", { ...base, color: [0, 0, 1], texture: null, flat: true, blended: false }],
+        ]),
+        shapes: new Map([["old", triangle(0.1)], ["new", triangle(0)]]),
+        items: ["old", "new"].map((id) => ({ name: id, shapeId: id, materialIds: [id], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] })),
+      };
+      const red = { width: 1, height: 1, data: Uint8ClampedArray.from([255, 0, 0, alpha]), alpha: true };
+      const [r, , b] = at(render(model, () => red, { az: 0, el: 0, zoom: 3, cx: [0, 0, 0] }, 64, true), 32, 32);
+      return r > 0 && b > 0 ? "both" : r > b ? "old" : "new";
+    };
+    expect([shown(127), shown(128), shown(100, true)]).toEqual(["new", "old", "both"]);
+  });
 });
 
 describe("packs", () => {

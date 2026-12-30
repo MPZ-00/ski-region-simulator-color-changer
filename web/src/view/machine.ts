@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { ModConfig, RGB } from "../core/config";
 import type { Files } from "../core/files";
-import { isSticker, type Pixels } from "../core/image";
+import { HOLE, hasHoles, isSticker, type Pixels } from "../core/image";
 import { bendTracks as bendModel, bounds, isMirrored, type Material as ModMaterial, type Matrix, type Model, readModel, tryTexture } from "../core/model";
 import { type PaintLayers, readable } from "../core/paint";
 import { type Cut, type CutModel, cutModel, partAt } from "../core/panels";
@@ -31,6 +31,8 @@ interface Part {
   source: ModMaterial;
   kind: "plain" | "logo" | "track";
   map: THREE.Texture | null;
+  /** the texture has erased spots that must not be drawn */
+  holes: boolean;
   late: boolean;
 }
 
@@ -138,6 +140,7 @@ export class MachineKit {
   private readonly model: Model;
   private readonly textures = new Map<string, THREE.Texture | null>();
   private readonly stickers = new Set<string>();
+  private readonly erased = new Set<string>();
   private readonly plain = new Map<string, boolean>();
   private readonly config?: ModConfig;
   private cuts: Cut[] = [];
@@ -215,6 +218,7 @@ export class MachineKit {
       if (m.texture && !textures.has(key)) {
         const img = tryTexture(files, m.texture);
         if (!config && img && isSticker(img)) stickers.add(key);
+        if (img && hasHoles(img)) this.erased.add(key);
         textures.set(key, img && upload(img, THREE.SRGBColorSpace));
       }
       this.parts.push({
@@ -225,6 +229,7 @@ export class MachineKit {
         source: m,
         kind,
         map: textures.get(key) ?? null,
+        holes: !m.blended && this.erased.has(key),
         late: m.blended || stickers.has(key) || /ad1x1|acmat|decal/.test(m.name),
       });
     }
@@ -353,7 +358,9 @@ export class MachineKit {
       const img = texture && this.picture(texture);
       if (!img || !h.uv) return null;
       const texel = (v: number, size: number) => Math.min(Math.floor((v - Math.floor(v)) * size), size - 1);
-      return { ...at, texture, x: texel(h.uv.x, img.width), y: texel(h.uv.y, img.height) };
+      const [x, y] = [texel(h.uv.x, img.width), texel(h.uv.y, img.height)];
+      if (part.holes && img.data[(y * img.width + x) * 4 + 3] < HOLE) continue;
+      return { ...at, texture, x, y };
     }
     return null;
   }
@@ -384,16 +391,21 @@ export class MachineKit {
       const track = p.source.track;
       // the tracks use the painted texture too, but only its unpainted metal
       const layered = map?.colorSpace === THREE.NoColorSpace;
-      material.customProgramCacheKey = () => `${p.kind}/${layered}/${lettered.length}/${flat}`;
+      material.customProgramCacheKey = () => `${p.kind}/${layered}/${lettered.length}/${flat}/${p.holes}`;
       material.onBeforeCompile = (shader) => {
         shader.uniforms.uPaints = coat.uPaints;
         shader.uniforms.uSlots = { value: marked?.slots ?? null };
         shader.uniforms.uLettering = coat.uLettering;
         shader.uniforms.uBoxes = { value: lettered };
+        shader.uniforms.uHoles = { value: p.map };
         if (track) bendTracks(shader, coat, track);
         const boxes = lettered.length;
-        const head = `uniform vec3 uPaints[${MAX_PAINTS}];\nuniform sampler2D uSlots;\nuniform vec3 uLettering;\n${boxes ? `uniform vec4 uBoxes[${boxes}];` : ""}\n${TO_LINEAR}`;
+        const head = `uniform vec3 uPaints[${MAX_PAINTS}];\nuniform sampler2D uSlots;\nuniform sampler2D uHoles;\nuniform vec3 uLettering;\n${boxes ? `uniform vec4 uBoxes[${boxes}];` : ""}\n${TO_LINEAR}`;
         shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>\n${head}`);
+        if (p.holes) {
+          // smaller versions of the texture would tear thin parts apart
+          shader.fragmentShader = shader.fragmentShader.replace("#include <alphatest_fragment>", `if (textureLod(uHoles, vMapUv, 0.0).a < ${HOLE / 255}) discard;`);
+        }
         if (layered) {
           shader.fragmentShader = shader.fragmentShader.replace(
             "#include <map_fragment>",
@@ -428,6 +440,9 @@ export class MachineKit {
         const depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
         depth.onBeforeCompile = (shader) => bendTracks(shader, coat, track);
         mesh.customDepthMaterial = depth;
+      } else if (p.holes) {
+        // the alpha of a painted texture is the paint share, so the shadow uses the original
+        mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide, map: p.map, alphaTest: HOLE / 255 });
       }
       mesh.castShadow = !p.late;
       mesh.receiveShadow = true;

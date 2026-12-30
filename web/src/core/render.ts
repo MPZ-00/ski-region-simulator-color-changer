@@ -1,5 +1,5 @@
 import type { Camera } from "./config";
-import type { Pixels } from "./image";
+import { HOLE, type Pixels } from "./image";
 import { isMirrored, type Item, type Material, type Matrix, type Model } from "./model";
 
 type Vec = [number, number, number];
@@ -136,7 +136,7 @@ export function render(
             const tx = Math.min(Math.floor(wrap(u) * tex.width), tex.width - 1);
             const t = (ty * tex.width + tx) * 4;
             const alpha = blend ? tex.data[t + 3] / 255 : 1;
-            if (alpha < 0.02) continue;
+            if (alpha < 0.02 || (!w.m.blended && tex.data[t + 3] < HOLE)) continue;
             const nx = w0 * N[a * 3] + w1 * N[b * 3] + w2 * N[c * 3];
             const ny = w0 * N[a * 3 + 1] + w1 * N[b * 3 + 1] + w2 * N[c * 3 + 1];
             const nz = w0 * N[a * 3 + 2] + w1 * N[b * 3 + 2] + w2 * N[c * 3 + 2];

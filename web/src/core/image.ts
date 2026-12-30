@@ -187,6 +187,14 @@ function decodePlainDds(bytes: Uint8Array, view: DataView, width: number, height
   return { width, height, data, alpha };
 }
 
+/** The game leaves out every texel below this, unless the material is blended. Mods erase old parts that way. */
+export const HOLE = 128;
+
+export function hasHoles({ data, alpha }: Pixels): boolean {
+  for (let i = 3; alpha && i < data.length; i += 4) if (data[i] < HOLE) return true;
+  return false;
+}
+
 /** Stickers are mostly empty, and not every mod marks them as see-through. */
 export function isSticker(img: Pixels): boolean {
   if (!img.alpha) return false;

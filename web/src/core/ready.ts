@@ -2,15 +2,21 @@ import type { Pixels } from "./image";
 import { findRegion, type PaintPlan } from "./pick";
 
 /** Where the paint of a well-known machine is, and how much of the texture it covers there. */
-type Spot = { texture: string; at: [x: number, y: number]; share: number } | { material: string };
+type Spot = { texture: string; at: [x: number, y: number]; share: number; optional?: boolean } | { material: string };
 
 const spot = (texture: string, x: number, y: number, share: number): Spot => ({ texture: texture.toLowerCase(), at: [x, y], share });
+/** A small part that some versions of a mod do not have. */
+const extra = (...where: Parameters<typeof spot>): Spot => ({ ...spot(...where), optional: true });
 const SHELL_2021 = [[spot("newtextures/Everest/grigio2", 0, 0, 1)]];
 
 /** By the model's file name, because different mods share it with several layouts each. Texture paths have no ending, mods mix .tex, .dds and .png. */
 const READY: Record<string, Spot[][]> = {
   "pistenbully600.i3d": [
-    [spot("textures/pistenbully600_diffuse", 1591, 1643, 0.209), spot("vehicles/pistenbully600/carter600SCR", 731, 651, 0.621)],
+    [
+      spot("textures/pistenbully600_diffuse", 1591, 1643, 0.209),
+      spot("vehicles/pistenbully600/carter600SCR", 731, 651, 0.621),
+      extra("vehicles/pistenbully600/anello", 216, 424, 0.624),
+    ],
     [spot("textures/pistenbully600_diffuse", 1591, 1643, 0.133), spot("vehicles/pistenbully600/carter", 594, 1221, 0.173)],
   ],
   "groomer400.i3d": [[spot("textures/pistenbully400_diffuse", 557, 598, 0.047)]],
@@ -54,11 +60,13 @@ function follow(spots: Spot[], { textures, picture, flat }: Omit<Look, "model">)
     const path = textures.find((t) => t.toLowerCase().replace(/\.[^.]*$/, "") === s.texture);
     const img = path && picture(path);
     const [x, y] = s.at;
-    if (!img || x >= img.width || y >= img.height) return null;
-    const region = findRegion(img, x, y);
-    const share = region.mask.reduce((a, b) => a + b, 0) / region.mask.length;
+    const region = img && x < img.width && y < img.height ? findRegion(img, x, y) : null;
+    const share = region ? region.mask.reduce((a, b) => a + b, 0) / region.mask.length : 0;
     // rust and lamps count in for some colors, so there may well be more, but not less
-    if (share < s.share * 0.65 || share > s.share * 3) return null;
+    if (!path || !region || share < s.share * 0.65 || share > s.share * 3) {
+      if (s.optional) continue;
+      return null;
+    }
     plan.textures.push({ path, regions: [region] });
   }
   return plan;
